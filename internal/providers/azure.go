@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -321,6 +322,34 @@ func extractResourceGroupFromResourceID(cluster *armcontainerservice.ManagedClus
 	return "unknown"
 }
 
+// extractResourceGroupFromID extracts the resource group name from an Azure resource ID using regex
+// Pattern: /subscriptions/{subscription}/resourceGroups/{resourceGroup}/providers/...
+func extractResourceGroupFromID(resourceID string) string {
+	// Use regex to match the pattern resourceGroups/*/providers where * is the resource group
+	re := regexp.MustCompile(`resourceGroups/([^/]+)/providers`)
+	matches := re.FindStringSubmatch(resourceID)
+
+	if len(matches) >= 2 {
+		return matches[1]
+	}
+
+	return "unknown"
+}
+
+// extractSubscriptionFromID extracts the subscription ID from an Azure resource ID using regex
+// Pattern: /subscriptions/{subscription}/resourceGroups/...
+func extractSubscriptionFromID(resourceID string) string {
+	// Use regex to match the subscription pattern
+	re := regexp.MustCompile(`subscriptions/([^/]+)/`)
+	matches := re.FindStringSubmatch(resourceID)
+
+	if len(matches) >= 2 {
+		return matches[1]
+	}
+
+	return "unknown"
+}
+
 func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedCluster, subscriptionID, resourceGroup string) Cluster {
 	createdAt := time.Now()
 	// Note: Azure SDK doesn't expose creation time directly in the current version
@@ -350,7 +379,8 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 		status = string(*cluster.Properties.PowerState.Code)
 	}
 
-	// Handle resource ID
+	// Handle resource ID - store the complete Azure resource ID for later extraction
+	// This follows the pattern: /subscriptions/{subscription}/resourceGroups/{resourceGroup}/providers/Microsoft.ContainerService/managedClusters/{name}
 	resourceID := ""
 	if cluster.ID != nil {
 		resourceID = *cluster.ID
@@ -373,20 +403,27 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 		Status:      status,
 		Version:     version,
 		CreatedAt:   createdAt,
-		ResourceID:  resourceID,
+		ResourceID:  resourceID, // Store complete resource ID for later parsing
 		Endpoint:    endpoint,
 		Certificate: certificate,
-		ContextName: fmt.Sprintf("azure-%s-%s", subscriptionID, name),
+		ContextName: fmt.Sprintf("azure-%s-%s-%s", subscriptionID, resourceGroup, name),
 	}
 }
 
 // GenerateKubeconfig generates a proper kubeconfig for an AKS cluster using az CLI
 func (p *AzureProvider) GenerateKubeconfig(clusterName, resourceGroup, subscriptionID string) error {
+	fmt.Printf("🔧 Generating kubeconfig for Azure AKS cluster: %s\n", clusterName)
+	fmt.Printf("   Resource Group: %s\n", resourceGroup)
+	fmt.Printf("   Subscription: %s\n", subscriptionID)
+
 	// Use az CLI to get kubeconfig
 	cmd := exec.Command("az", "aks", "get-credentials",
 		"--resource-group", resourceGroup,
 		"--name", clusterName,
 		"--subscription", subscriptionID)
+
+	fmt.Printf("   Command: az aks get-credentials --resource-group %s --name %s --subscription %s\n",
+		resourceGroup, clusterName, subscriptionID)
 
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -395,5 +432,6 @@ func (p *AzureProvider) GenerateKubeconfig(clusterName, resourceGroup, subscript
 		return fmt.Errorf("failed to get kubeconfig for cluster %s: %w", clusterName, err)
 	}
 
+	fmt.Printf("✅ Successfully generated kubeconfig for cluster: %s\n", clusterName)
 	return nil
 }
