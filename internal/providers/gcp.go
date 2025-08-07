@@ -275,6 +275,7 @@ func (p *GCPProvider) convertToCluster(cluster *container.Cluster, projectID str
 		ResourceID:  fmt.Sprintf("projects/%s/locations/%s/clusters/%s", projectID, location, cluster.Name),
 		Endpoint:    endpoint,
 		Certificate: certificate,
+		Project:     projectID,
 		ContextName: fmt.Sprintf("gcp-%s-%s", projectID, cluster.Name),
 	}
 }
@@ -294,23 +295,9 @@ func (p *GCPProvider) GenerateKubeconfig(clusterName, projectID, location string
 		clusterName,
 		"--project", projectID,
 		"--region", location)
-
+	fmt.Printf("gcloud container clusters get-credentials %s --project %s --region %s\n", clusterName, projectID, location)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-
-	if err := cmd.Run(); err != nil {
-		// If regional fails, try zonal
-		cmd = exec.Command("gcloud", "container", "clusters", "get-credentials",
-			clusterName,
-			"--project", projectID,
-			"--zone", location)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("failed to get kubeconfig for cluster %s in location %s: %w", clusterName, location, err)
-		}
-	}
 
 	return nil
 }
