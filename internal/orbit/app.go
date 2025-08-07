@@ -175,7 +175,15 @@ func (app *OrbitApp) addClusterToKubeconfig(cluster providers.Cluster) error {
 	// For Google GKE clusters, use gcloud CLI to get kubeconfig
 	if cluster.Provider == "Google GKE" {
 		// Extract project ID from resource ID
-		projectID := "default" // This would need to be extracted from the cluster data
+		// Resource ID format: projects/{project}/locations/{location}/clusters/{name}
+		projectID := "default"
+		if cluster.ResourceID != "" {
+			parts := strings.Split(cluster.ResourceID, "/")
+			if len(parts) >= 2 && parts[0] == "projects" {
+				projectID = parts[1]
+			}
+		}
+
 		for _, provider := range app.providers {
 			if provider.Name() == "Google GKE" {
 				if gcpProvider, ok := provider.(*providers.GCPProvider); ok {
