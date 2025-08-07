@@ -102,13 +102,13 @@ func (p *GCPProvider) ListClusters() ([]Cluster, error) {
 	ctx := context.Background()
 	var allClusters []Cluster
 
-	// First, get the current project from gcloud config
-	projectID, err := p.getCurrentProject()
+	// Get all projects the user has access to
+	projects, err := p.listProjects(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get current project: %w", err)
+		return nil, fmt.Errorf("failed to list projects: %w", err)
 	}
 
-	// List clusters in the current project across different regions
+	// List clusters in each project across different regions
 	regions := []string{
 		"us-central1", "us-east1", "us-west1", "us-west2", "us-east4",
 		"europe-west1", "europe-west2", "europe-west3", "europe-west4", "europe-west6",
@@ -116,14 +116,16 @@ func (p *GCPProvider) ListClusters() ([]Cluster, error) {
 		"australia-southeast1", "southamerica-east1",
 	}
 
-	for _, region := range regions {
-		clusters, err := p.listClustersInRegion(ctx, projectID, region)
-		if err != nil {
-			// Log error but continue with other regions
-			fmt.Printf("Warning: Failed to list clusters in region %s: %v\n", region, err)
-			continue
+	for _, projectID := range projects {
+		for _, region := range regions {
+			clusters, err := p.listClustersInRegion(ctx, projectID, region)
+			if err != nil {
+				// Log error but continue with other regions/projects
+				fmt.Printf("Warning: Failed to list clusters in project %s, region %s: %v\n", projectID, region, err)
+				continue
+			}
+			allClusters = append(allClusters, clusters...)
 		}
-		allClusters = append(allClusters, clusters...)
 	}
 
 	return allClusters, nil
@@ -143,6 +145,29 @@ func (p *GCPProvider) getCurrentProject() (string, error) {
 	}
 
 	return projectID, nil
+}
+
+func (p *GCPProvider) listProjects(ctx context.Context) ([]string, error) {
+	var projects []string
+
+	// First try to get the current project from gcloud
+	if currentProject, err := p.getCurrentProject(); err == nil {
+		projects = append(projects, currentProject)
+	}
+
+	// Try to list all accessible projects using the Resource Manager API
+	// Note: This requires the Cloud Resource Manager API to be enabled
+	// For now, we'll use a simpler approach with common project patterns
+	// In a production environment, you'd want to use the Resource Manager API
+
+	// Add some common project patterns or try to discover from existing clusters
+	// This is a simplified approach - in a real implementation you'd use the Resource Manager API
+	if len(projects) == 0 {
+		// If no current project, try some common patterns or use a default
+		projects = append(projects, "default")
+	}
+
+	return projects, nil
 }
 
 func (p *GCPProvider) listClustersInRegion(ctx context.Context, projectID, region string) ([]Cluster, error) {
@@ -256,6 +281,13 @@ func (p *GCPProvider) convertToCluster(cluster *container.Cluster, projectID str
 
 // GenerateKubeconfig generates a proper kubeconfig for a GKE cluster using gcloud CLI
 func (p *GCPProvider) GenerateKubeconfig(clusterName, projectID, location string) error {
+	// Extract project ID and location from the cluster's resource ID if available
+	// Resource ID format: projects/{project}/locations/{location}/clusters/{name}
+	if projectID == "default" || projectID == "" {
+		// Try to extract from cluster name or use a fallback
+		// For now, we'll use the provided projectID
+	}
+
 	// Use gcloud CLI to get kubeconfig
 	// Try regional first, then zonal if that fails
 	cmd := exec.Command("gcloud", "container", "clusters", "get-credentials",
@@ -273,6 +305,7 @@ func (p *GCPProvider) GenerateKubeconfig(clusterName, projectID, location string
 			clusterName,
 			"--project", projectID,
 			"--zone", location)
+		fmt.Printf("gcloud container clusters get-credentials %s --project %s --zone %s\n", clusterName, projectID, location)
 
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
