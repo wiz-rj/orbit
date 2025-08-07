@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -109,7 +111,18 @@ func (p *AWSProvider) ListClusters() ([]Cluster, error) {
 }
 
 func (p *AWSProvider) initializeClients() error {
-	cfg, err := config.LoadDefaultConfig(context.Background())
+	// Try to get region from environment or config, default to us-east-1
+	region := os.Getenv("AWS_DEFAULT_REGION")
+	if region == "" {
+		region = os.Getenv("AWS_REGION")
+	}
+	if region == "" {
+		region = "us-east-1" // Default region
+	}
+
+	cfg, err := config.LoadDefaultConfig(context.Background(),
+		config.WithRegion(region),
+	)
 	if err != nil {
 		return fmt.Errorf("failed to load AWS config: %w", err)
 	}
@@ -125,10 +138,21 @@ func (p *AWSProvider) convertToCluster(cluster *types.Cluster) Cluster {
 		createdAt = *cluster.CreatedAt
 	}
 
+	// Extract region from ARN
+	region := "unknown"
+	if cluster.Arn != nil {
+		arn := aws.ToString(cluster.Arn)
+		// ARN format: arn:aws:eks:region:account:cluster/name
+		parts := strings.Split(arn, ":")
+		if len(parts) >= 4 {
+			region = parts[3]
+		}
+	}
+
 	return Cluster{
 		Name:        aws.ToString(cluster.Name),
 		Provider:    "AWS EKS",
-		Region:      aws.ToString(cluster.Arn), // Extract region from ARN
+		Region:      region,
 		Status:      string(cluster.Status),
 		Version:     aws.ToString(cluster.Version),
 		CreatedAt:   createdAt,
@@ -137,4 +161,21 @@ func (p *AWSProvider) convertToCluster(cluster *types.Cluster) Cluster {
 		Certificate: aws.ToString(cluster.CertificateAuthority.Data),
 		ContextName: fmt.Sprintf("%s-%s", "aws", aws.ToString(cluster.Name)),
 	}
+}
+
+// GenerateKubeconfig generates a proper kubeconfig for an EKS cluster using AWS CLI
+func (p *AWSProvider) GenerateKubeconfig(clusterName, region string) error {
+	// Use AWS CLI to update kubeconfig
+	cmd := exec.Command("aws", "eks", "update-kubeconfig",
+		"--region", region,
+		"--name", clusterName)
+
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to update kubeconfig for cluster %s: %w", clusterName, err)
+	}
+
+	return nil
 }

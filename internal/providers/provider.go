@@ -2,6 +2,8 @@ package providers
 
 import (
 	"time"
+
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 // Provider defines the interface for cloud providers
@@ -14,16 +16,16 @@ type Provider interface {
 
 // Cluster represents a Kubernetes cluster from any provider
 type Cluster struct {
-	Name         string    `json:"name"`
-	Provider     string    `json:"provider"`
-	Region       string    `json:"region"`
-	Status       string    `json:"status"`
-	Version      string    `json:"version"`
-	CreatedAt    time.Time `json:"created_at"`
-	ResourceID   string    `json:"resource_id"`
-	Endpoint     string    `json:"endpoint"`
-	Certificate  string    `json:"certificate"`
-	ContextName  string    `json:"context_name"`
+	Name        string    `json:"name"`
+	Provider    string    `json:"provider"`
+	Region      string    `json:"region"`
+	Status      string    `json:"status"`
+	Version     string    `json:"version"`
+	CreatedAt   time.Time `json:"created_at"`
+	ResourceID  string    `json:"resource_id"`
+	Endpoint    string    `json:"endpoint"`
+	Certificate string    `json:"certificate"`
+	ContextName string    `json:"context_name"`
 }
 
 // AddToKubeconfig adds the cluster to the local kubeconfig
@@ -45,4 +47,11 @@ func (c *Cluster) GetKubeconfigData() ([]byte, error) {
 	// This would return the kubeconfig data for the cluster
 	// Implementation would vary by provider
 	return nil, nil
-} 
+}
+
+// GetKubeconfigConfig returns the kubeconfig config object for this cluster
+func (c *Cluster) GetKubeconfigConfig() (*api.Config, error) {
+	// This would return the kubeconfig config object for the cluster
+	// Implementation would vary by provider
+	return nil, nil
+}

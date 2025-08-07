@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -186,4 +187,22 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 		Certificate: "", // Would be extracted from cluster properties
 		ContextName: fmt.Sprintf("azure-%s-%s", subscriptionID, *cluster.Name),
 	}
+}
+
+// GenerateKubeconfig generates a proper kubeconfig for an AKS cluster using az CLI
+func (p *AzureProvider) GenerateKubeconfig(clusterName, resourceGroup, subscriptionID string) error {
+	// Use az CLI to get kubeconfig
+	cmd := exec.Command("az", "aks", "get-credentials",
+		"--resource-group", resourceGroup,
+		"--name", clusterName,
+		"--subscription", subscriptionID)
+
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to get kubeconfig for cluster %s: %w", clusterName, err)
+	}
+
+	return nil
 }
