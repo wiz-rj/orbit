@@ -268,30 +268,9 @@ func (p *AzureProvider) listClustersInSubscription(ctx context.Context, subscrip
 		return nil, fmt.Errorf("failed to create client for subscription %s: %w", subscriptionID, err)
 	}
 
-	// List all resource groups in the subscription
-	resourceGroups, err := p.listResourceGroups(ctx, subscriptionID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list resource groups: %w", err)
-	}
-
-	// For each resource group, list AKS clusters
-	for _, resourceGroup := range resourceGroups {
-		rgClusters, err := p.listClustersInResourceGroup(ctx, client, resourceGroup)
-		if err != nil {
-			// Log warning but continue with next resource group
-			fmt.Printf("Warning: Failed to access resource group %s: %v\n", resourceGroup, err)
-			continue
-		}
-		clusters = append(clusters, rgClusters...)
-	}
-
-	return clusters, nil
-}
-
-func (p *AzureProvider) listClustersInResourceGroup(ctx context.Context, client *armcontainerservice.ManagedClustersClient, resourceGroup string) ([]Cluster, error) {
-	var clusters []Cluster
-
-	pager := client.NewListByResourceGroupPager(resourceGroup, nil)
+	// List all AKS clusters across the entire subscription
+	// This is equivalent to "az aks list" - much more efficient than checking each resource group
+	pager := client.NewListPager(nil)
 
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
@@ -299,28 +278,26 @@ func (p *AzureProvider) listClustersInResourceGroup(ctx context.Context, client 
 			// Handle specific error types gracefully
 			if respErr, ok := err.(*azcore.ResponseError); ok {
 				switch respErr.StatusCode {
-				case 404:
-					if strings.Contains(respErr.Error(), "ResourceGroupNotFound") {
-						// Resource group doesn't exist - return empty result
-						return clusters, nil
-					}
 				case 403:
-					// Access denied - return error to be logged as warning
-					return clusters, fmt.Errorf("access denied to resource group %s", resourceGroup)
+					// Access denied to subscription
+					return clusters, fmt.Errorf("access denied to subscription %s", subscriptionID)
+				case 404:
+					// Subscription not found
+					return clusters, fmt.Errorf("subscription %s not found", subscriptionID)
 				case 429:
-					// Rate limited - return error to be logged as warning
-					return clusters, fmt.Errorf("rate limited accessing resource group %s", resourceGroup)
+					// Rate limited
+					return clusters, fmt.Errorf("rate limited accessing subscription %s", subscriptionID)
 				}
 			}
 
 			// For other errors, return them to be logged as warnings
-			return clusters, fmt.Errorf("failed to list clusters in resource group %s: %w", resourceGroup, err)
+			return clusters, fmt.Errorf("failed to list AKS clusters in subscription %s: %w", subscriptionID, err)
 		}
 
-		// Process the clusters in this page
+		// Process all clusters in this page
 		for _, cluster := range page.Value {
-			// Extract subscription ID from resource group context
-			subscriptionID := extractSubscriptionFromResourceID(cluster)
+			// Extract resource group from the cluster's resource ID
+			resourceGroup := extractResourceGroupFromResourceID(cluster)
 			clusterInfo := p.convertToCluster(cluster, subscriptionID, resourceGroup)
 			clusters = append(clusters, clusterInfo)
 		}
@@ -329,64 +306,19 @@ func (p *AzureProvider) listClustersInResourceGroup(ctx context.Context, client 
 	return clusters, nil
 }
 
-func extractSubscriptionFromResourceID(cluster *armcontainerservice.ManagedCluster) string {
+func extractResourceGroupFromResourceID(cluster *armcontainerservice.ManagedCluster) string {
 	if cluster.ID == nil {
 		return "unknown"
 	}
 
-	// Resource ID format: /subscriptions/{subscription}/resourceGroups/{resourceGroup}/...
+	// Resource ID format: /subscriptions/{subscription}/resourceGroups/{resourceGroup}/providers/Microsoft.ContainerService/managedClusters/{name}
 	parts := strings.Split(*cluster.ID, "/")
 	for i, part := range parts {
-		if part == "subscriptions" && i+1 < len(parts) {
+		if part == "resourceGroups" && i+1 < len(parts) {
 			return parts[i+1]
 		}
 	}
 	return "unknown"
-}
-
-func (p *AzureProvider) listResourceGroups(ctx context.Context, subscriptionID string) ([]string, error) {
-	// Create subscription-specific resource client
-	resourceClient, err := armresources.NewClient(subscriptionID, p.credential, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create resource client for subscription %s: %w", subscriptionID, err)
-	}
-
-	var resourceGroups []string
-	pager := resourceClient.NewListPager(nil)
-
-	for pager.More() {
-		page, err := pager.NextPage(ctx)
-		if err != nil {
-			// Handle specific error types gracefully
-			if respErr, ok := err.(*azcore.ResponseError); ok {
-				switch respErr.StatusCode {
-				case 403:
-					// Access denied to subscription - return what we have so far
-					fmt.Printf("Warning: Access denied to subscription %s\n", subscriptionID)
-					return resourceGroups, nil
-				case 404:
-					// Subscription not found - return empty list
-					fmt.Printf("Warning: Subscription %s not found\n", subscriptionID)
-					return resourceGroups, nil
-				case 429:
-					// Rate limited - return what we have so far
-					fmt.Printf("Warning: Rate limited for subscription %s\n", subscriptionID)
-					return resourceGroups, nil
-				}
-			}
-
-			// For other errors, return them
-			return nil, fmt.Errorf("failed to list resource groups in subscription %s: %w", subscriptionID, err)
-		}
-
-		for _, rg := range page.Value {
-			if rg.Name != nil {
-				resourceGroups = append(resourceGroups, *rg.Name)
-			}
-		}
-	}
-
-	return resourceGroups, nil
 }
 
 func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedCluster, subscriptionID, resourceGroup string) Cluster {
