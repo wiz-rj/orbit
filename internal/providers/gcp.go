@@ -294,7 +294,6 @@ func (p *GCPProvider) GenerateKubeconfig(clusterName, projectID, location string
 		clusterName,
 		"--project", projectID,
 		"--region", location)
-	fmt.Printf("gcloud container clusters get-credentials %s --project %s --region %s\n", clusterName, projectID, location)
 
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -305,8 +304,6 @@ func (p *GCPProvider) GenerateKubeconfig(clusterName, projectID, location string
 			clusterName,
 			"--project", projectID,
 			"--zone", location)
-		fmt.Printf("gcloud container clusters get-credentials %s --project %s --zone %s\n", clusterName, projectID, location)
-
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 
