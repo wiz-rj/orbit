@@ -1,5 +1,26 @@
 package providers
 
+/*
+Azure Provider Environment Variables:
+
+Authentication:
+- AZURE_CLIENT_ID: Azure service principal client ID
+- AZURE_CLIENT_SECRET: Azure service principal client secret (for service principal auth)
+- AZURE_CLIENT_CERTIFICATE_PATH: Path to certificate file (for certificate-based auth)
+- AZURE_TENANT_ID: Azure tenant ID
+- AZURE_SUBSCRIPTION_ID: Single Azure subscription ID to use
+- AZURE_SUBSCRIPTION_IDS: Comma-separated list of Azure subscription IDs to use
+
+Example usage:
+  export AZURE_CLIENT_ID="your-client-id"
+  export AZURE_CLIENT_SECRET="your-client-secret"
+  export AZURE_TENANT_ID="your-tenant-id"
+  export AZURE_SUBSCRIPTION_ID="your-subscription-id"
+
+Or for multiple subscriptions:
+  export AZURE_SUBSCRIPTION_IDS="sub1,sub2,sub3"
+*/
+
 import (
 	"context"
 	"fmt"
@@ -41,9 +62,28 @@ func (p *AzureProvider) IsAvailable() bool {
 		return true
 	}
 
-	// Check for environment variables
+	// Check for environment variables (service principal with secret)
 	if os.Getenv("AZURE_CLIENT_ID") != "" && os.Getenv("AZURE_CLIENT_SECRET") != "" && os.Getenv("AZURE_TENANT_ID") != "" {
 		return true
+	}
+
+	// Check for managed identity environment variables
+	if os.Getenv("AZURE_CLIENT_ID") != "" && os.Getenv("AZURE_TENANT_ID") != "" {
+		return true
+	}
+
+	// Check for certificate-based authentication
+	if os.Getenv("AZURE_CLIENT_ID") != "" && os.Getenv("AZURE_CLIENT_CERTIFICATE_PATH") != "" && os.Getenv("AZURE_TENANT_ID") != "" {
+		return true
+	}
+
+	// Check for subscription ID environment variables (indicates intent to use Azure)
+	if len(p.getSubscriptionsFromEnv()) > 0 {
+		// If subscription is provided, try to authenticate using default credential chain
+		cred, err := azidentity.NewDefaultAzureCredential(nil)
+		if err == nil && cred != nil {
+			return true
+		}
 	}
 
 	// Check for service principal file
@@ -65,15 +105,34 @@ func (p *AzureProvider) IsAvailable() bool {
 }
 
 func (p *AzureProvider) ValidateCredentials() error {
-	if p.resourceClient == nil {
+	if p.credential == nil {
 		if err := p.initializeClients(); err != nil {
 			return fmt.Errorf("failed to initialize Azure clients: %w", err)
 		}
 	}
 
-	// Test credentials by listing resource groups (this is a lightweight operation)
+	// Get a valid subscription ID for validation
 	ctx := context.Background()
-	pager := p.resourceClient.NewListPager(nil)
+	subscriptions, err := p.listSubscriptions(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list subscriptions for validation: %w", err)
+	}
+
+	if len(subscriptions) == 0 {
+		return fmt.Errorf("no accessible Azure subscriptions found")
+	}
+
+	// Use the first subscription for validation
+	subscriptionID := subscriptions[0]
+
+	// Create a resource client with a valid subscription ID for validation
+	resourceClient, err := armresources.NewClient(subscriptionID, p.credential, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create resource client for validation: %w", err)
+	}
+
+	// Test credentials by listing resource groups (this is a lightweight operation)
+	pager := resourceClient.NewListPager(nil)
 
 	// Just try to get the first page to validate credentials
 	if pager.More() {
@@ -129,16 +188,39 @@ func (p *AzureProvider) initializeClients() error {
 	p.credential = cred
 
 	// We'll create subscription-specific clients when needed
-	// For validation, create a dummy resource client with empty subscription
-	p.resourceClient, err = armresources.NewClient("", cred, nil)
-	if err != nil {
-		return fmt.Errorf("failed to create resource client: %w", err)
-	}
+	// No need to create a dummy resource client here anymore
 
 	return nil
 }
 
+func (p *AzureProvider) getSubscriptionsFromEnv() []string {
+	var subscriptions []string
+
+	// Check for AZURE_SUBSCRIPTION_ID (single subscription)
+	if subID := os.Getenv("AZURE_SUBSCRIPTION_ID"); subID != "" {
+		subscriptions = append(subscriptions, subID)
+	}
+
+	// Check for AZURE_SUBSCRIPTION_IDS (comma-separated multiple subscriptions)
+	if subIDs := os.Getenv("AZURE_SUBSCRIPTION_IDS"); subIDs != "" {
+		for _, subID := range strings.Split(subIDs, ",") {
+			subID = strings.TrimSpace(subID)
+			if subID != "" {
+				subscriptions = append(subscriptions, subID)
+			}
+		}
+	}
+
+	return subscriptions
+}
+
 func (p *AzureProvider) listSubscriptions(ctx context.Context) ([]string, error) {
+	// First, check if subscription IDs are provided via environment variables
+	if envSubscriptions := p.getSubscriptionsFromEnv(); len(envSubscriptions) > 0 {
+		fmt.Printf("Using Azure subscription(s) from environment variables: %v\n", envSubscriptions)
+		return envSubscriptions, nil
+	}
+
 	// Use Azure CLI to list subscriptions
 	cmd := exec.Command("az", "account", "list", "--query", "[].id", "--output", "tsv")
 	output, err := cmd.Output()
@@ -146,21 +228,21 @@ func (p *AzureProvider) listSubscriptions(ctx context.Context) ([]string, error)
 		return nil, fmt.Errorf("failed to list Azure subscriptions: %w", err)
 	}
 
+	var subscriptions []string
 	subscriptionIDs := strings.Split(strings.TrimSpace(string(output)), "\n")
-	var validSubscriptions []string
 
 	for _, subID := range subscriptionIDs {
 		subID = strings.TrimSpace(subID)
 		if subID != "" {
-			validSubscriptions = append(validSubscriptions, subID)
+			subscriptions = append(subscriptions, subID)
 		}
 	}
 
-	if len(validSubscriptions) == 0 {
+	if len(subscriptions) == 0 {
 		return nil, fmt.Errorf("no Azure subscriptions found")
 	}
 
-	return validSubscriptions, nil
+	return subscriptions, nil
 }
 
 func (p *AzureProvider) listClustersInSubscription(ctx context.Context, subscriptionID string) ([]Cluster, error) {
