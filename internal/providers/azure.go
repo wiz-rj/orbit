@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v4"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
@@ -267,8 +268,16 @@ func (p *AzureProvider) listClustersInSubscription(ctx context.Context, subscrip
 		for pager.More() {
 			page, err := pager.NextPage(ctx)
 			if err != nil {
+				// Try type assertion instead of AsResponseError
+				if respErr, ok := err.(*azcore.ResponseError); ok {
+					if respErr.StatusCode == 404 && strings.Contains(respErr.Error(), "ResourceGroupNotFound") {
+						// Missing resource group - just skip
+						break
+					}
+				}
+
 				fmt.Printf("Warning: Failed to list clusters in resource group %s: %v\n", resourceGroup, err)
-				continue
+				break
 			}
 
 			for _, cluster := range page.Value {
