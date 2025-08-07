@@ -110,7 +110,7 @@ func (p *GCPProvider) ListClusters() ([]Cluster, error) {
 
 	// List clusters in the current project across different regions
 	regions := []string{
-		"us-central1", "us-east1", "us-west1", "us-west2", "us-east4", "us-central2",
+		"us-central1", "us-east1", "us-west1", "us-west2", "us-east4",
 		"europe-west1", "europe-west2", "europe-west3", "europe-west4", "europe-west6",
 		"asia-east1", "asia-southeast1", "asia-northeast1", "asia-south1",
 		"australia-southeast1", "southamerica-east1",
@@ -262,6 +262,7 @@ func (p *GCPProvider) GenerateKubeconfig(clusterName, projectID, location string
 		clusterName,
 		"--project", projectID,
 		"--region", location)
+	fmt.Printf("gcloud container clusters get-credentials %s --project %s --region %s\n", clusterName, projectID, location)
 
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

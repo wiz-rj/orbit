@@ -1,0 +1,68 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.out
+*.test
+
+# Go build artifacts
+*.a
+*.o
+*.lo
+*.la
+*.pyc
+*.pyo
+*.pyd
+
+# Output folders
+bin/
+build/
+dist/
+
+# Go workspace and modules
+vendor/
+go.sum
+
+# Logs
+*.log
+
+# Dependency directories
+Gopkg.lock
+Gopkg.toml
+
+# IDEs and editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# MacOS metadata
+.DS_Store
+
+# Shell history / temporary files
+*.bak
+*.tmp
+*.temp
+
+# Coverage/test output
+coverage.*
+*.coverprofile
+*.testresult
+*.prof
+
+# Node/npm if ever added
+node_modules/
+
+# Generated files
+gen/
+
+# Local environment
+.env
+.env.*
+.local
+
+# Make-specific
+*.d3
