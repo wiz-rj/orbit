@@ -167,15 +167,28 @@ func (p *AzureProvider) ListClusters() ([]Cluster, error) {
 		return nil, fmt.Errorf("failed to list Azure subscriptions: %w", err)
 	}
 
+	if len(subscriptions) == 0 {
+		return nil, fmt.Errorf("no accessible Azure subscriptions found")
+	}
+
 	// For each subscription, list clusters
+	var accessibleSubscriptions int
 	for _, subscription := range subscriptions {
 		clusters, err := p.listClustersInSubscription(ctx, subscription)
 		if err != nil {
-			continue // Skip subscriptions we can't access
+			// Log warning but continue with other subscriptions
+			fmt.Printf("Warning: Failed to access subscription %s: %v\n", subscription, err)
+			continue
 		}
+		accessibleSubscriptions++
 		allClusters = append(allClusters, clusters...)
 	}
 
+	if accessibleSubscriptions == 0 {
+		return nil, fmt.Errorf("no accessible Azure subscriptions found - all subscriptions failed")
+	}
+
+	fmt.Printf("Successfully accessed %d out of %d Azure subscriptions\n", accessibleSubscriptions, len(subscriptions))
 	return allClusters, nil
 }
 
@@ -263,31 +276,72 @@ func (p *AzureProvider) listClustersInSubscription(ctx context.Context, subscrip
 
 	// For each resource group, list AKS clusters
 	for _, resourceGroup := range resourceGroups {
-		pager := client.NewListByResourceGroupPager(resourceGroup, nil)
+		rgClusters, err := p.listClustersInResourceGroup(ctx, client, resourceGroup)
+		if err != nil {
+			// Log warning but continue with next resource group
+			fmt.Printf("Warning: Failed to access resource group %s: %v\n", resourceGroup, err)
+			continue
+		}
+		clusters = append(clusters, rgClusters...)
+	}
 
-		for pager.More() {
-			page, err := pager.NextPage(ctx)
-			if err != nil {
-				// Try type assertion instead of AsResponseError
-				if respErr, ok := err.(*azcore.ResponseError); ok {
-					if respErr.StatusCode == 404 && strings.Contains(respErr.Error(), "ResourceGroupNotFound") {
-						// Missing resource group - just skip
-						break
+	return clusters, nil
+}
+
+func (p *AzureProvider) listClustersInResourceGroup(ctx context.Context, client *armcontainerservice.ManagedClustersClient, resourceGroup string) ([]Cluster, error) {
+	var clusters []Cluster
+
+	pager := client.NewListByResourceGroupPager(resourceGroup, nil)
+
+	for pager.More() {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			// Handle specific error types gracefully
+			if respErr, ok := err.(*azcore.ResponseError); ok {
+				switch respErr.StatusCode {
+				case 404:
+					if strings.Contains(respErr.Error(), "ResourceGroupNotFound") {
+						// Resource group doesn't exist - return empty result
+						return clusters, nil
 					}
+				case 403:
+					// Access denied - return error to be logged as warning
+					return clusters, fmt.Errorf("access denied to resource group %s", resourceGroup)
+				case 429:
+					// Rate limited - return error to be logged as warning
+					return clusters, fmt.Errorf("rate limited accessing resource group %s", resourceGroup)
 				}
-
-				fmt.Printf("Warning: Failed to list clusters in resource group %s: %v\n", resourceGroup, err)
-				break
 			}
 
-			for _, cluster := range page.Value {
-				clusterInfo := p.convertToCluster(cluster, subscriptionID, resourceGroup)
-				clusters = append(clusters, clusterInfo)
-			}
+			// For other errors, return them to be logged as warnings
+			return clusters, fmt.Errorf("failed to list clusters in resource group %s: %w", resourceGroup, err)
+		}
+
+		// Process the clusters in this page
+		for _, cluster := range page.Value {
+			// Extract subscription ID from resource group context
+			subscriptionID := extractSubscriptionFromResourceID(cluster)
+			clusterInfo := p.convertToCluster(cluster, subscriptionID, resourceGroup)
+			clusters = append(clusters, clusterInfo)
 		}
 	}
 
 	return clusters, nil
+}
+
+func extractSubscriptionFromResourceID(cluster *armcontainerservice.ManagedCluster) string {
+	if cluster.ID == nil {
+		return "unknown"
+	}
+
+	// Resource ID format: /subscriptions/{subscription}/resourceGroups/{resourceGroup}/...
+	parts := strings.Split(*cluster.ID, "/")
+	for i, part := range parts {
+		if part == "subscriptions" && i+1 < len(parts) {
+			return parts[i+1]
+		}
+	}
+	return "unknown"
 }
 
 func (p *AzureProvider) listResourceGroups(ctx context.Context, subscriptionID string) ([]string, error) {
@@ -303,7 +357,26 @@ func (p *AzureProvider) listResourceGroups(ctx context.Context, subscriptionID s
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to list resource groups: %w", err)
+			// Handle specific error types gracefully
+			if respErr, ok := err.(*azcore.ResponseError); ok {
+				switch respErr.StatusCode {
+				case 403:
+					// Access denied to subscription - return what we have so far
+					fmt.Printf("Warning: Access denied to subscription %s\n", subscriptionID)
+					return resourceGroups, nil
+				case 404:
+					// Subscription not found - return empty list
+					fmt.Printf("Warning: Subscription %s not found\n", subscriptionID)
+					return resourceGroups, nil
+				case 429:
+					// Rate limited - return what we have so far
+					fmt.Printf("Warning: Rate limited for subscription %s\n", subscriptionID)
+					return resourceGroups, nil
+				}
+			}
+
+			// For other errors, return them
+			return nil, fmt.Errorf("failed to list resource groups in subscription %s: %w", subscriptionID, err)
 		}
 
 		for _, rg := range page.Value {
