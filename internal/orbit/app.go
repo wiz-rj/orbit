@@ -200,8 +200,22 @@ func (app *OrbitApp) addClusterToKubeconfig(cluster providers.Cluster) error {
 	// For Azure AKS clusters, use az CLI to get kubeconfig
 	if cluster.Provider == "Azure AKS" {
 		// Extract resource group and subscription from resource ID
-		resourceGroup := "default"  // This would need to be extracted from the cluster data
-		subscriptionID := "default" // This would need to be extracted from the cluster data
+		// Resource ID format: /subscriptions/{subscription}/resourceGroups/{resourceGroup}/providers/Microsoft.ContainerService/managedClusters/{name}
+		resourceGroup := "default"
+		subscriptionID := "default"
+
+		if cluster.ResourceID != "" {
+			parts := strings.Split(cluster.ResourceID, "/")
+			for i, part := range parts {
+				if part == "subscriptions" && i+1 < len(parts) {
+					subscriptionID = parts[i+1]
+				}
+				if part == "resourceGroups" && i+1 < len(parts) {
+					resourceGroup = parts[i+1]
+				}
+			}
+		}
+
 		for _, provider := range app.providers {
 			if provider.Name() == "Azure AKS" {
 				if azureProvider, ok := provider.(*providers.AzureProvider); ok {
