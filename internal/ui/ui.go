@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
@@ -10,11 +12,33 @@ import (
 )
 
 type OrbitUI struct {
-	list list.Model
+	list                 list.Model
+	clusters             []providers.Cluster
+	tabIndex             int
+	tabs                 []string
+	showingSplash        bool
+	showDetails          bool
+	selectedCluster      *providers.Cluster
+	showingContextPrompt bool
+	selectedClusters     []providers.Cluster
+	contextSelectionList list.Model
+	// Add persistent selection tracking
+	selectedClusterIDs map[string]bool // Track selected clusters by unique ID
 }
 
 func NewOrbitUI() *OrbitUI {
-	return &OrbitUI{}
+	return &OrbitUI{
+		tabs:                 []string{"AWS EKS", "Google GKE", "Azure AKS"},
+		showingSplash:        true,
+		showDetails:          false,
+		showingContextPrompt: false,
+		selectedClusterIDs:   make(map[string]bool),
+	}
+}
+
+// Helper function to generate unique cluster ID
+func (ui *OrbitUI) getClusterID(cluster providers.Cluster) string {
+	return fmt.Sprintf("%s-%s-%s", cluster.Provider, cluster.Name, cluster.ResourceID)
 }
 
 func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) ([]providers.Cluster, error) {
@@ -22,54 +46,222 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) ([]providers.Clu
 		return nil, fmt.Errorf("no clusters to select from")
 	}
 
-	// Convert clusters to list items
-	items := make([]list.Item, len(clusters))
-	for i, cluster := range clusters {
-		items[i] = clusterItem{cluster: cluster}
+	ui.clusters = clusters
+
+	// Filter clusters for current tab
+	filteredClusters := ui.getClustersForCurrentTab()
+	if len(filteredClusters) == 0 {
+		return nil, fmt.Errorf("no clusters found for %s", ui.tabs[ui.tabIndex])
+	}
+
+	// Convert clusters to list items with persistent selection state
+	items := make([]list.Item, len(filteredClusters))
+	for i, cluster := range filteredClusters {
+		clusterID := ui.getClusterID(cluster)
+		selected := ui.selectedClusterIDs[clusterID]
+		items[i] = clusterItem{cluster: cluster, selected: selected}
 	}
 
 	// Create the list
 	l := list.New(items, list.NewDefaultDelegate(), 0, 0)
-	l.Title = "Select Kubernetes Clusters"
+	l.Title = fmt.Sprintf("Select %s Clusters", ui.tabs[ui.tabIndex])
 	l.SetShowHelp(true)
 	l.SetShowStatusBar(true)
 	l.SetFilteringEnabled(true)
 	l.SetShowTitle(true)
-	l.SetSize(80, 20)
+	l.SetSize(200, 50)
 
 	ui.list = l
 
 	// Run the program
 	p := tea.NewProgram(ui, tea.WithAltScreen())
-	m, err := p.Run()
+	_, err := p.Run()
 	if err != nil {
 		return nil, fmt.Errorf("failed to run UI: %w", err)
 	}
 
-	// Get selected items
-	model := m.(OrbitUI)
+	// Get selected items from persistent tracking across all tabs
 	var selectedClusters []providers.Cluster
-	
-	for _, item := range model.list.Items() {
-		if clusterItem, ok := item.(clusterItem); ok && clusterItem.selected {
-			selectedClusters = append(selectedClusters, clusterItem.cluster)
+	for _, cluster := range ui.clusters {
+		clusterID := ui.getClusterID(cluster)
+		if ui.selectedClusterIDs[clusterID] {
+			selectedClusters = append(selectedClusters, cluster)
+		}
+	}
+
+	// If multiple clusters selected, show context selection prompt
+	if len(selectedClusters) > 1 {
+		contextCluster, err := ui.showContextSelectionPrompt(selectedClusters)
+		if err != nil {
+			return nil, err
+		}
+		// Mark the selected context cluster as the one to switch to
+		for i := range selectedClusters {
+			if selectedClusters[i].Name == contextCluster.Name {
+				selectedClusters[i].ContextName = selectedClusters[i].ContextName + " (current)"
+				break
+			}
 		}
 	}
 
 	return selectedClusters, nil
 }
 
+// ContextSelectionUI for handling context selection
+type ContextSelectionUI struct {
+	list list.Model
+}
+
+// Implement tea.Model interface
+func (c *ContextSelectionUI) Init() tea.Cmd {
+	return nil
+}
+
+func (c *ContextSelectionUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "ctrl+c", "q":
+			return c, tea.Quit
+		case "enter", " ":
+			return c, tea.Quit
+		}
+	}
+
+	var cmd tea.Cmd
+	c.list, cmd = c.list.Update(msg)
+	return c, cmd
+}
+
+func (c *ContextSelectionUI) View() string {
+	helpStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Padding(1, 0)
+	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("170")).Padding(0, 1)
+
+	title := titleStyle.Render("🎯 Select Context to Set as Current")
+	help := helpStyle.Render("↑/↓: Navigate • Enter/Space: Select")
+
+	mainContent := lipgloss.JoinVertical(
+		lipgloss.Left,
+		title,
+		c.list.View(),
+		help,
+	)
+
+	return mainContent
+}
+
+func (ui *OrbitUI) showContextSelectionPrompt(clusters []providers.Cluster) (providers.Cluster, error) {
+	// Create context selection items
+	items := make([]list.Item, len(clusters))
+	for i, cluster := range clusters {
+		items[i] = contextSelectionItem{cluster: cluster}
+	}
+
+	// Create context selection list
+	l := list.New(items, list.NewDefaultDelegate(), 0, 0)
+	l.Title = "Select Context to Set as Current"
+	l.SetShowHelp(true)
+	l.SetShowStatusBar(true)
+	l.SetFilteringEnabled(true)
+	l.SetShowTitle(true)
+	l.SetSize(80, 20)
+
+	contextUI := &ContextSelectionUI{
+		list: l,
+	}
+
+	// Run context selection program
+	p := tea.NewProgram(contextUI, tea.WithAltScreen())
+	m, err := p.Run()
+	if err != nil {
+		return providers.Cluster{}, fmt.Errorf("failed to run context selection: %w", err)
+	}
+
+	// Get selected context
+	model := m.(*ContextSelectionUI)
+	if len(model.list.Items()) > 0 {
+		selectedIndex := model.list.Index()
+		if selectedIndex < len(model.list.Items()) {
+			item := model.list.Items()[selectedIndex].(contextSelectionItem)
+			return item.cluster, nil
+		}
+	}
+
+	// Default to first cluster if none selected
+	return clusters[0], nil
+}
+
+// Helper function to update list items with persistent selection state
+func (ui *OrbitUI) updateListWithPersistentSelections() {
+	filteredClusters := ui.getClustersForCurrentTab()
+	items := make([]list.Item, len(filteredClusters))
+	for i, cluster := range filteredClusters {
+		clusterID := ui.getClusterID(cluster)
+		selected := ui.selectedClusterIDs[clusterID]
+		items[i] = clusterItem{cluster: cluster, selected: selected}
+	}
+	ui.list.SetItems(items)
+	ui.list.Title = fmt.Sprintf("Select %s Clusters", ui.tabs[ui.tabIndex])
+}
+
+func (ui *OrbitUI) getClustersForCurrentTab() []providers.Cluster {
+	var filteredClusters []providers.Cluster
+	currentTab := ui.tabs[ui.tabIndex]
+
+	for _, cluster := range ui.clusters {
+		if cluster.Provider == currentTab {
+			filteredClusters = append(filteredClusters, cluster)
+		}
+	}
+
+	return filteredClusters
+}
+
 // Bubble Tea model methods
 func (ui OrbitUI) Init() tea.Cmd {
+	if ui.showingSplash {
+		return tea.Tick(time.Second*3, func(t time.Time) tea.Msg {
+			return splashFinishedMsg{}
+		})
+	}
 	return nil
 }
 
 func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case splashFinishedMsg:
+		ui.showingSplash = false
+		return ui, nil
 	case tea.KeyMsg:
+		if ui.showingSplash {
+			// Allow skipping splash with any key
+			ui.showingSplash = false
+			return ui, nil
+		}
+
 		switch keypress := msg.String(); keypress {
 		case "ctrl+c", "q":
 			return ui, tea.Quit
+		case "o":
+			// Toggle details pane
+			ui.showDetails = !ui.showDetails
+			if ui.showDetails && len(ui.list.Items()) > 0 {
+				selectedIndex := ui.list.Index()
+				if selectedIndex < len(ui.list.Items()) {
+					item := ui.list.Items()[selectedIndex].(clusterItem)
+					ui.selectedCluster = &item.cluster
+				}
+			}
+		case "left":
+			// Switch to previous tab
+			ui.tabIndex = (ui.tabIndex - 1 + len(ui.tabs)) % len(ui.tabs)
+			// Update list with filtered clusters
+			ui.updateListWithPersistentSelections()
+		case "right":
+			// Switch to next tab
+			ui.tabIndex = (ui.tabIndex + 1) % len(ui.tabs)
+			// Update list with filtered clusters
+			ui.updateListWithPersistentSelections()
 		case "enter":
 			// Toggle selection
 			if len(ui.list.Items()) > 0 {
@@ -77,7 +269,15 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if selectedIndex < len(ui.list.Items()) {
 					item := ui.list.Items()[selectedIndex].(clusterItem)
 					item.selected = !item.selected
+					// Update persistent selection tracking
+					clusterID := ui.getClusterID(item.cluster)
+					ui.selectedClusterIDs[clusterID] = item.selected
+					// Update the item in the list
 					ui.list.Items()[selectedIndex] = item
+					// Update selected cluster for details
+					if ui.showDetails {
+						ui.selectedCluster = &item.cluster
+					}
 				}
 			}
 		case " ":
@@ -87,7 +287,15 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if selectedIndex < len(ui.list.Items()) {
 					item := ui.list.Items()[selectedIndex].(clusterItem)
 					item.selected = !item.selected
+					// Update persistent selection tracking
+					clusterID := ui.getClusterID(item.cluster)
+					ui.selectedClusterIDs[clusterID] = item.selected
+					// Update the item in the list
 					ui.list.Items()[selectedIndex] = item
+					// Update selected cluster for details
+					if ui.showDetails {
+						ui.selectedCluster = &item.cluster
+					}
 				}
 			}
 		}
@@ -99,19 +307,270 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (ui OrbitUI) View() string {
+	if ui.showingSplash {
+		return ui.renderSplash()
+	}
+
+	// If showing context prompt, render that instead
+	if ui.showingContextPrompt {
+		helpStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Padding(1, 0)
+		titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("170")).Padding(0, 1)
+
+		title := titleStyle.Render("🎯 Select Context to Set as Current")
+		help := helpStyle.Render("↑/↓: Navigate • Enter: Select • Ctrl+C: Cancel")
+
+		mainContent := lipgloss.JoinVertical(
+			lipgloss.Left,
+			title,
+			ui.contextSelectionList.View(),
+			help,
+		)
+
+		return mainContent
+	}
+
 	helpStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Padding(1, 0)
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("170")).Padding(0, 1)
-	
+
 	title := titleStyle.Render("🚀 Orbit - Kubernetes Cluster Manager")
-	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • Ctrl+C: Quit • /: Filter")
-	
-	return lipgloss.JoinVertical(
+	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • Ctrl+C: Quit • /: Filter")
+
+	// Create tabs
+	tabs := ui.renderTabs()
+
+	// Create main content
+	mainContent := lipgloss.JoinVertical(
 		lipgloss.Left,
 		title,
+		tabs,
 		ui.list.View(),
 		help,
 	)
+
+	if ui.showDetails && ui.selectedCluster != nil {
+		// Create details pane with proper styling
+		detailsPane := ui.renderDetailsPane()
+
+		// Create a bordered details pane with more width
+		borderedDetails := lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("240")).
+			Padding(1, 2).
+			Width(80). // Increased width for better text display
+			Render(detailsPane)
+
+		// Create a container for the main content that maintains its position
+		mainContainer := lipgloss.NewStyle().
+			Padding(0, 1).
+			Width(100). // Fixed width to prevent shifting
+			Render(mainContent)
+
+		// Use a proper split layout with fixed positioning
+		return lipgloss.JoinHorizontal(
+			lipgloss.Top,
+			mainContainer,
+			"  ", // Small gap between panes
+			borderedDetails,
+		)
+	}
+
+	return mainContent
 }
+
+func (ui *OrbitUI) renderSplash() string {
+	logo := `
+            _______                    _____                     _____                     _____                _____                     
+           /::\    \                  /\    \                   /\    \                   /\    \              /\    \              
+          /::::\    \                /::\    \                 /::\    \                 /::\    \            /::\    \            
+         /::::::\    \              /::::\    \               /::::\    \                \:::\    \           \:::\    \           
+        /::::::::\    \            /::::::\    \             /::::::\    \                \:::\    \           \:::\    \          
+       /:::/~~\:::\    \          /:::/\:::\    \           /:::/\:::\    \                \:::\    \           \:::\    \         
+      /:::/    \:::\    \        /:::/__\:::\    \         /:::/__\:::\    \                \:::\    \           \:::\    \        
+     /:::/    / \:::\    \      /::::\   \:::\    \       /::::\   \:::\    \               /::::\    \          /::::\    \       
+    /:::/____/   \:::\____\    /::::::\   \:::\    \     /::::::\   \:::\    \     ____    /::::::\    \        /::::::\    \      
+   |:::|    |     |:::|    |  /:::/\:::\   \:::\____\   /:::/\:::\   \:::\ ___\   /\   \  /:::/\:::\    \      /:::/\:::\    \     
+   |:::|____|     |:::|    | /:::/  \:::\   \:::|    | /:::/__\:::\   \:::|    | /::\   \/:::/  \:::\____\    /:::/  \:::\____\    
+    \:::\    \   /:::/    /  \::/   |::::\  /:::|____| \:::\   \:::\  /:::|____| \:::\  /:::/    \::/    /   /:::/    \::/    /    
+     \:::\    \ /:::/    /    \/____|:::::\/:::/    /   \:::\   \:::\/:::/    /   \:::\/:::/    / \/____/   /:::/    / \/____/     
+      \:::\    /:::/    /           |:::::::::/    /     \:::\   \::::::/    /     \::::::/    /           /:::/    /              
+       \:::\__/:::/    /            |::|\::::/    /       \:::\   \::::/    /       \::::/____/           /:::/    /               
+        \::::::::/    /             |::| \::/____/         \:::\  /:::/    /         \:::\    \          /:::/    /                
+         \::::::/    /              |::|  ~|                \:::\/:::/    /           \:::\    \        /:::/    /                 
+          \::::/    /               |::|   |                 \::::::/    /             \:::\    \      /:::/    /                       
+           \__/____/                \::|   |                  \::::/    /               \:::\____\     \::/    /                        
+                                     \:|   |                   \__/____/                 \::/    /      \/____/                        
+                                      \|___|                                              \/____/                                  
+`
+
+	title := lipgloss.NewStyle().
+		Bold(true).
+		Foreground(lipgloss.Color("170")).
+		Render("Orbit")
+
+	subtitle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("240")).
+		Render("Multi-Cloud Kubernetes Cluster Management")
+
+	loading := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("214")).
+		Render("Loading... Press any key to skip")
+	logoRender := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("12")). // Bright blue
+		Render(logo)
+
+	content := lipgloss.JoinVertical(
+		lipgloss.Center,
+		logoRender,
+		"",
+		title,
+		subtitle,
+		"",
+		loading,
+	)
+
+	// Get terminal dimensions and center perfectly
+	return lipgloss.Place(
+		0, // Use full terminal width
+		0, // Use full terminal height
+		lipgloss.Center,
+		lipgloss.Center,
+		content,
+	)
+}
+
+func (ui *OrbitUI) renderTabs() string {
+	tabStyle := lipgloss.NewStyle().
+		Padding(0, 1).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("240"))
+
+	activeTabStyle := tabStyle.Copy().
+		BorderForeground(lipgloss.Color("170")).
+		Foreground(lipgloss.Color("170"))
+
+	var tabs []string
+	for i, tab := range ui.tabs {
+		if i == ui.tabIndex {
+			tabs = append(tabs, activeTabStyle.Render(tab))
+		} else {
+			tabs = append(tabs, tabStyle.Render(tab))
+		}
+	}
+
+	return lipgloss.JoinHorizontal(lipgloss.Left, tabs...)
+}
+
+func (ui *OrbitUI) renderDetailsPane() string {
+	if ui.selectedCluster == nil {
+		return "No cluster selected"
+	}
+
+	cluster := *ui.selectedCluster
+
+	// Color code based on provider
+	var color lipgloss.Color
+	switch cluster.Provider {
+	case "AWS EKS":
+		color = lipgloss.Color("214") // Yellow/Orange
+	case "Google GKE":
+		color = lipgloss.Color("46") // Green
+	case "Azure AKS":
+		color = lipgloss.Color("39") // Blue
+	default:
+		color = lipgloss.Color("240") // Gray
+	}
+
+	// Helper function for word wrapping
+	wrapText := func(text string, maxWidth int) string {
+		if len(text) <= maxWidth {
+			return text
+		}
+
+		var lines []string
+		currentLine := ""
+
+		// Split by common delimiters to break at logical points
+		parts := strings.FieldsFunc(text, func(r rune) bool {
+			return r == '/' || r == ':' || r == '-' || r == '_'
+		})
+
+		for i, part := range parts {
+			// Add delimiter back (except for the last part)
+			if i < len(parts)-1 {
+				// Find the delimiter that was used
+				delimiter := ""
+				for _, char := range text {
+					if char == '/' || char == ':' || char == '-' || char == '_' {
+						delimiter = string(char)
+						break
+					}
+				}
+				part += delimiter
+			}
+
+			if len(currentLine)+len(part) <= maxWidth {
+				currentLine += part
+			} else {
+				if currentLine != "" {
+					lines = append(lines, currentLine)
+				}
+				currentLine = part
+			}
+		}
+
+		if currentLine != "" {
+			lines = append(lines, currentLine)
+		}
+
+		return strings.Join(lines, "\n")
+	}
+
+	// Create a more compact and organized details view
+	header := lipgloss.NewStyle().Bold(true).Foreground(color).Render("📋 CLUSTER DETAILS")
+
+	// Basic info section
+	basicInfo := []string{
+		lipgloss.NewStyle().Bold(true).Render("Name:") + " " + lipgloss.NewStyle().Foreground(color).Render(cluster.Name),
+		lipgloss.NewStyle().Bold(true).Render("Provider:") + " " + lipgloss.NewStyle().Foreground(color).Render(cluster.Provider),
+		lipgloss.NewStyle().Bold(true).Render("Region:") + " " + lipgloss.NewStyle().Foreground(color).Render(cluster.Region),
+		lipgloss.NewStyle().Bold(true).Render("Status:") + " " + lipgloss.NewStyle().Foreground(color).Render(cluster.Status),
+		lipgloss.NewStyle().Bold(true).Render("Version:") + " " + lipgloss.NewStyle().Foreground(color).Render(cluster.Version),
+		lipgloss.NewStyle().Bold(true).Render("Created:") + " " + lipgloss.NewStyle().Foreground(color).Render(cluster.CreatedAt.Format("2006-01-02")),
+	}
+
+	// Resource ID section with full display
+	resourceHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("🔗 RESOURCE ID")
+	resourceID := lipgloss.NewStyle().Foreground(color).Render(wrapText(cluster.ResourceID, 70))
+
+	// Endpoint section
+	endpointHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("🌐 ENDPOINT")
+	endpoint := lipgloss.NewStyle().Foreground(color).Render(wrapText(cluster.Endpoint, 70))
+
+	// Context section
+	contextHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("📝 CONTEXT")
+	context := lipgloss.NewStyle().Foreground(color).Render(wrapText(cluster.ContextName, 70))
+
+	// Combine all sections with consistent spacing
+	sections := []string{
+		header,
+		"",
+		strings.Join(basicInfo, "\n"),
+		"",
+		resourceHeader,
+		resourceID,
+		"",
+		endpointHeader,
+		endpoint,
+		"",
+		contextHeader,
+		context,
+	}
+
+	return lipgloss.JoinVertical(lipgloss.Left, sections...)
+}
+
+// Message types
+type splashFinishedMsg struct{}
 
 // List item implementation
 type clusterItem struct {
@@ -119,31 +578,99 @@ type clusterItem struct {
 	selected bool
 }
 
+type contextSelectionItem struct {
+	cluster providers.Cluster
+}
+
 func (i clusterItem) Title() string {
-	status := "●"
-	if i.cluster.Status == "RUNNING" || i.cluster.Status == "ACTIVE" {
-		status = "🟢"
-	} else if i.cluster.Status == "STOPPED" || i.cluster.Status == "STOPPING" {
-		status = "🔴"
-	} else {
-		status = "🟡"
+	// Color-coded status based on provider
+	var status string
+	switch i.cluster.Status {
+	case "RUNNING", "ACTIVE":
+		status = "🟢" // Green for active
+	case "STOPPED", "STOPPING", "ERROR":
+		status = "🔴" // Red for stopped/error
+	default:
+		status = "🟡" // Yellow for other states
 	}
-	
+
 	selected := " "
 	if i.selected {
 		selected = "✓"
 	}
-	
-	return fmt.Sprintf("%s %s %s (%s)", selected, status, i.cluster.Name, i.cluster.Provider)
+
+	// Color the cluster name based on provider
+	var clusterName string
+	switch i.cluster.Provider {
+	case "AWS EKS":
+		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(i.cluster.Name) // Yellow/Orange
+	case "Google GKE":
+		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.Name) // Green
+	case "Azure AKS":
+		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(i.cluster.Name) // Blue
+	default:
+		clusterName = i.cluster.Name
+	}
+
+	return fmt.Sprintf("%s %s %s (%s)", selected, status, clusterName, i.cluster.Provider)
 }
 
 func (i clusterItem) Description() string {
-	return fmt.Sprintf("Region: %s | Version: %s | Created: %s", 
-		i.cluster.Region, 
-		i.cluster.Version, 
-		i.cluster.CreatedAt.Format("2006-01-02"))
+	// Color the region based on provider
+	var regionColor string
+	switch i.cluster.Provider {
+	case "AWS EKS":
+		regionColor = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(i.cluster.Region) // Yellow/Orange
+	case "Google GKE":
+		regionColor = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.Region) // Green
+	case "Azure AKS":
+		regionColor = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(i.cluster.Region) // Blue
+	default:
+		regionColor = i.cluster.Region
+	}
+
+	// Display the full ARN or equivalent resource identifier
+	var resourceID string
+	switch i.cluster.Provider {
+	case "AWS EKS":
+		resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(i.cluster.ResourceID) // Yellow/Orange
+	case "Google GKE":
+		resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.ResourceID) // Green
+	case "Azure AKS":
+		resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(i.cluster.ResourceID) // Blue
+	default:
+		resourceID = i.cluster.ResourceID
+	}
+
+	return fmt.Sprintf("Region: %s | Version: %s | Status: %s | ID: %s",
+		regionColor, i.cluster.Version, i.cluster.Status, resourceID)
 }
 
 func (i clusterItem) FilterValue() string {
 	return i.cluster.Name
-} 
+}
+
+func (i contextSelectionItem) Title() string {
+	// Color the cluster name based on provider
+	var clusterName string
+	switch i.cluster.Provider {
+	case "AWS EKS":
+		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(i.cluster.Name) // Yellow/Orange
+	case "Google GKE":
+		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.Name) // Green
+	case "Azure AKS":
+		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(i.cluster.Name) // Blue
+	default:
+		clusterName = i.cluster.Name
+	}
+
+	return fmt.Sprintf("🎯 %s (%s)", clusterName, i.cluster.Provider)
+}
+
+func (i contextSelectionItem) Description() string {
+	return fmt.Sprintf("Context: %s | Region: %s", i.cluster.ContextName, i.cluster.Region)
+}
+
+func (i contextSelectionItem) FilterValue() string {
+	return i.cluster.Name
+}

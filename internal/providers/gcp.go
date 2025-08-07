@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -159,4 +160,22 @@ func (p *GCPProvider) convertToCluster(cluster *container.Cluster, projectID str
 		Certificate: cluster.MasterAuth.ClusterCaCertificate,
 		ContextName: fmt.Sprintf("gcp-%s-%s", projectID, cluster.Name),
 	}
+}
+
+// GenerateKubeconfig generates a proper kubeconfig for a GKE cluster using gcloud CLI
+func (p *GCPProvider) GenerateKubeconfig(clusterName, projectID, location string) error {
+	// Use gcloud CLI to get kubeconfig
+	cmd := exec.Command("gcloud", "container", "clusters", "get-credentials",
+		clusterName,
+		"--project", projectID,
+		"--region", location)
+
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to get kubeconfig for cluster %s: %w", clusterName, err)
+	}
+
+	return nil
 }
