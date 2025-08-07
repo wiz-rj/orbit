@@ -10,11 +10,12 @@ import (
 )
 
 type OrbitApp struct {
-	providers []providers.Provider
-	ui        *ui.OrbitUI
+	providers      []providers.Provider
+	ui             *ui.OrbitUI
+	kubeconfigPath string
 }
 
-func NewOrbitApp(mockMode bool) *OrbitApp {
+func NewOrbitApp(mockMode bool, kubeconfigPath string) *OrbitApp {
 	app := &OrbitApp{
 		ui: ui.NewOrbitUI(),
 	}
@@ -33,21 +34,33 @@ func NewOrbitApp(mockMode bool) *OrbitApp {
 		}
 	}
 
+	if kubeconfigPath != "" {
+		app.kubeconfigPath = "~/.kube/config"
+	}
+
 	return app
 }
 
 func (app *OrbitApp) Run() error {
 	fmt.Println("🚀 Entering Orbit...")
 
-	// Step 2: Detect locally configured credentials
+	// Step 2 Detect locally configured credentials
 	fmt.Println("🔍 Detecting cloud credentials...")
 	availableProviders := app.detectAvailableProviders()
 
 	if len(availableProviders) == 0 {
 		return fmt.Errorf("no cloud credentials detected. Please configure AWS, GCP, or Azure credentials")
 	}
+	// Step 3 - Ensure Kubeconfig exists
 
-	// Step 3-4: List clusters from each provider and combine
+	jsonData, err := providers.ParseKubeconfigCA(app.kubeconfigPath)
+	if err != nil {
+		log.Fatalf("Failed to parse kubeconfig: %v", err)
+	}
+
+	fmt.Println(string(jsonData))
+
+	// Step 4-5 List clusters from each provider and combine
 	fmt.Println("📋 Discovering Kubernetes clusters...")
 	allClusters := app.discoverClusters(availableProviders)
 
@@ -55,7 +68,7 @@ func (app *OrbitApp) Run() error {
 		return fmt.Errorf("no Kubernetes clusters found in your cloud accounts")
 	}
 
-	// Step 5: Present clusters in interactive GUI
+	// Step 6 Present clusters in interactive GUI
 	fmt.Printf("🎯 Found %d clusters across %d providers\n", len(allClusters), len(availableProviders))
 
 	selectedClusters, err := app.ui.SelectClusters(allClusters)
@@ -68,7 +81,7 @@ func (app *OrbitApp) Run() error {
 		return nil
 	}
 
-	// Step 6: Fetch and merge kubeconfig entries
+	// Step 7 - Fetch and merge kubeconfig entries
 	fmt.Println("🔗 Adding selected clusters to kubeconfig...")
 
 	// Handle single cluster case first to avoid duplicate processing

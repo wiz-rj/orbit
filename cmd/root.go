@@ -6,7 +6,8 @@ import (
 )
 
 var (
-	mockMode bool
+	mockMode       bool
+	kubeconfigPath string
 )
 
 var rootCmd = &cobra.Command{
@@ -25,10 +26,11 @@ func Execute() error {
 }
 
 func runOrbit(cmd *cobra.Command, args []string) error {
-	app := orbit.NewOrbitApp(mockMode)
+	app := orbit.NewOrbitApp(mockMode, kubeconfigPath)
 	return app.Run()
 }
 
 func init() {
 	rootCmd.Flags().BoolVarP(&mockMode, "mock", "m", false, "Enable mock mode for testing (provides sample clusters)")
+	rootCmd.Flags().StringVarP(&kubeconfigPath, "kubeconfig-path", "k", "", "Pass non-default Kubeconfig file path")
 }
