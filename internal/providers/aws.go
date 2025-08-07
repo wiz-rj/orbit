@@ -169,7 +169,7 @@ func (p *AWSProvider) GenerateKubeconfig(clusterName, region string) error {
 	cmd := exec.Command("aws", "eks", "update-kubeconfig",
 		"--region", region,
 		"--name", clusterName)
-
+	fmt.Printf("aws eks update-kubeconfig --region %s --name %s", region, clusterName)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 

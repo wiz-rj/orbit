@@ -3,7 +3,6 @@ package orbit
 import (
 	"fmt"
 	"log"
-	"regexp"
 	"strings"
 
 	"github.com/rmjx1/orbit/internal/providers"
@@ -202,27 +201,11 @@ func (app *OrbitApp) addClusterToKubeconfig(cluster providers.Cluster) error {
 	if cluster.Provider == "Azure AKS" {
 		// Extract resource group and subscription from resource ID using regex
 		// Resource ID format: /subscriptions/{subscription}/resourceGroups/{resourceGroup}/providers/Microsoft.ContainerService/managedClusters/{name}
-		resourceGroup := "default"
-		subscriptionID := "default"
-
-		if cluster.ResourceID != "" {
-			// Use regex to extract resource group (pattern: resourceGroups/*/providers)
-			rgRegex := regexp.MustCompile(`resourceGroups/([^/]+)/providers`)
-			if matches := rgRegex.FindStringSubmatch(cluster.ResourceID); len(matches) >= 2 {
-				resourceGroup = matches[1]
-			}
-
-			// Use regex to extract subscription ID (pattern: subscriptions/*/resourceGroups)
-			subRegex := regexp.MustCompile(`subscriptions/([^/]+)/`)
-			if matches := subRegex.FindStringSubmatch(cluster.ResourceID); len(matches) >= 2 {
-				subscriptionID = matches[1]
-			}
-		}
 
 		for _, provider := range app.providers {
 			if provider.Name() == "Azure AKS" {
 				if azureProvider, ok := provider.(*providers.AzureProvider); ok {
-					err := azureProvider.GenerateKubeconfig(cluster.Name, resourceGroup, subscriptionID)
+					err := azureProvider.GenerateKubeconfig(cluster.Name, cluster.ResourceID)
 					if err != nil {
 						return fmt.Errorf("failed to generate kubeconfig for %s: %w", cluster.Name, err)
 					}

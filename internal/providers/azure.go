@@ -326,7 +326,7 @@ func extractResourceGroupFromResourceID(cluster *armcontainerservice.ManagedClus
 // Pattern: /subscriptions/{subscription}/resourceGroups/{resourceGroup}/providers/...
 func extractResourceGroupFromID(resourceID string) string {
 	// Use regex to match the pattern resourceGroups/*/providers where * is the resource group
-	re := regexp.MustCompile(`resourceGroups/([^/]+)/providers`)
+	re := regexp.MustCompile(`(?i)resourcegroups/([^/\\\s]+)`)
 	matches := re.FindStringSubmatch(resourceID)
 
 	if len(matches) >= 2 {
@@ -395,7 +395,6 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 	// Handle certificate (if available)
 	certificate := ""
 	// Note: Certificate extraction might require additional API calls
-
 	return Cluster{
 		Name:        name,
 		Provider:    "Azure AKS",
@@ -406,24 +405,25 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 		ResourceID:  resourceID, // Store complete resource ID for later parsing
 		Endpoint:    endpoint,
 		Certificate: certificate,
+		Project:     resourceGroup,
 		ContextName: fmt.Sprintf("azure-%s-%s-%s", subscriptionID, resourceGroup, name),
 	}
 }
 
 // GenerateKubeconfig generates a proper kubeconfig for an AKS cluster using az CLI
-func (p *AzureProvider) GenerateKubeconfig(clusterName, resourceGroup, subscriptionID string) error {
+func (p *AzureProvider) GenerateKubeconfig(clusterName, resourceID string) error {
 	fmt.Printf("🔧 Generating kubeconfig for Azure AKS cluster: %s\n", clusterName)
-	fmt.Printf("   Resource Group: %s\n", resourceGroup)
-	fmt.Printf("   Subscription: %s\n", subscriptionID)
+	fmt.Printf("   Resource Group: %s\n", resourceID)
+	fmt.Printf("   Subscription: %s\n", extractSubscriptionFromID(resourceID))
 
 	// Use az CLI to get kubeconfig
 	cmd := exec.Command("az", "aks", "get-credentials",
-		"--resource-group", resourceGroup,
+		"--resource-group", extractResourceGroupFromID(resourceID),
 		"--name", clusterName,
-		"--subscription", subscriptionID)
+		"--subscription", extractSubscriptionFromID(resourceID))
 
 	fmt.Printf("   Command: az aks get-credentials --resource-group %s --name %s --subscription %s\n",
-		resourceGroup, clusterName, subscriptionID)
+		extractResourceGroupFromID(resourceID), clusterName, extractSubscriptionFromID(resourceID))
 
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

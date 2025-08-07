@@ -26,6 +26,7 @@ type Cluster struct {
 	Endpoint    string    `json:"endpoint"`
 	Certificate string    `json:"certificate"`
 	ContextName string    `json:"context_name"`
+	Project     string    `json:"project"`
 }
 
 // AddToKubeconfig adds the cluster to the local kubeconfig
