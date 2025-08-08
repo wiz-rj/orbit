@@ -32,5 +32,5 @@ func runOrbit(cmd *cobra.Command, args []string) error {
 
 func init() {
 	rootCmd.Flags().BoolVarP(&mockMode, "mock", "m", false, "Enable mock mode for testing (provides sample clusters)")
-	rootCmd.Flags().StringVarP(&kubeconfigPath, "kubeconfig-path", "k", "", "Pass non-default Kubeconfig file path")
+	rootCmd.Flags().StringVarP(&kubeconfigPath, "kubeconfig-path", "k", "", "Pass a non-default Kubeconfig file path")
 }

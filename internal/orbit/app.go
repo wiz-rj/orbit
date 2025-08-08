@@ -34,10 +34,6 @@ func NewOrbitApp(mockMode bool, kubeconfigPath string) *OrbitApp {
 		}
 	}
 
-	if kubeconfigPath != "" {
-		app.kubeconfigPath = "~/.kube/config"
-	}
-
 	return app
 }
 
@@ -52,10 +48,10 @@ func (app *OrbitApp) Run() error {
 		return fmt.Errorf("no cloud credentials detected. Please configure AWS, GCP, or Azure credentials")
 	}
 	// Step 3 - Ensure Kubeconfig exists
-
+	fmt.Println("🔍 Checking local Kubeconfig file...")
 	jsonData, err := providers.ParseKubeconfigCA(app.kubeconfigPath)
 	if err != nil {
-		log.Fatalf("Failed to parse kubeconfig: %v", err)
+		log.Fatalf("Failed to parse kubeconfig at %s Did you specify using -k? - %v", app.kubeconfigPath, err)
 	}
 
 	fmt.Println(string(jsonData))
