@@ -17,7 +17,8 @@ type OrbitApp struct {
 
 func NewOrbitApp(mockMode bool, kubeconfigPath string) *OrbitApp {
 	app := &OrbitApp{
-		ui: ui.NewOrbitUI(),
+		ui:             ui.NewOrbitUI(),
+		kubeconfigPath: kubeconfigPath,
 	}
 
 	if mockMode {
@@ -39,6 +40,7 @@ func NewOrbitApp(mockMode bool, kubeconfigPath string) *OrbitApp {
 
 func (app *OrbitApp) Run() error {
 	fmt.Println("🚀 Entering Orbit...")
+	fmt.Print(app.kubeconfigPath)
 
 	// Step 2 Detect locally configured credentials
 	fmt.Println("🔍 Detecting cloud credentials...")
@@ -49,12 +51,12 @@ func (app *OrbitApp) Run() error {
 	}
 	// Step 3 - Ensure Kubeconfig exists
 	fmt.Println("🔍 Checking local Kubeconfig file...")
-	//jsonData, err := providers.ParseKubeconfigCA(app.kubeconfigPath)
-	//if err != nil {
-	//	log.Fatalf("Failed to parse kubeconfig at %s Did you specify using -k? - %v", app.kubeconfigPath, err)
-	//}
+	jsonData, err := providers.ParseKubeconfigCA(app.kubeconfigPath)
+	if err != nil {
+		log.Fatalf("Failed to parse kubeconfig at %s Did you specify using -k? - %v", app.kubeconfigPath, err)
+	}
 
-	//fmt.Println(string(jsonData))
+	fmt.Println(string(jsonData))
 
 	// Step 4-5 List clusters from each provider and combine
 	fmt.Println("📋 Discovering Kubernetes clusters...")
