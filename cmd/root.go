@@ -8,6 +8,7 @@ import (
 var (
 	mockMode       bool
 	kubeconfigPath string
+	debug          bool
 )
 
 var rootCmd = &cobra.Command{
@@ -17,7 +18,13 @@ var rootCmd = &cobra.Command{
 across multiple cloud providers (AWS EKS, Google GKE, Azure AKS).
 
 It automatically detects your cloud credentials and lists available clusters,
-allowing you to easily add them to your local kubeconfig.`,
+allowing you to easily add them to your local kubeconfig.
+
+Examples:
+  orbit                           # Run with default settings
+  orbit --debug                  # Enable debug logging
+  orbit -k ~/.kube/config       # Use custom kubeconfig path
+  orbit --mock                   # Enable mock mode for testing`,
 	RunE: runOrbit,
 }
 
@@ -26,11 +33,12 @@ func Execute() error {
 }
 
 func runOrbit(cmd *cobra.Command, args []string) error {
-	app := orbit.NewOrbitApp(mockMode, kubeconfigPath)
+	app := orbit.NewOrbitApp(mockMode, kubeconfigPath, debug)
 	return app.Run()
 }
 
 func init() {
 	rootCmd.Flags().BoolVarP(&mockMode, "mock", "m", false, "Enable mock mode for testing (provides sample clusters)")
 	rootCmd.Flags().StringVarP(&kubeconfigPath, "kubeconfig-path", "k", "", "Pass a non-default Kubeconfig file path")
+	rootCmd.Flags().BoolVarP(&debug, "debug", "d", false, "Enable debug mode")
 }
