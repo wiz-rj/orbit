@@ -24,6 +24,8 @@ type OrbitUI struct {
 	contextSelectionList list.Model
 	// Add persistent selection tracking
 	selectedClusterIDs map[string]bool // Track selected clusters by unique ID
+	message            string           // Temporary message for user feedback
+	messageTimer       int              // Timer for message display
 }
 
 func NewOrbitUI() *OrbitUI {
@@ -33,6 +35,8 @@ func NewOrbitUI() *OrbitUI {
 		showDetails:          false,
 		showingContextPrompt: false,
 		selectedClusterIDs:   make(map[string]bool),
+		message:              "",
+		messageTimer:         0,
 	}
 }
 
@@ -47,6 +51,14 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) ([]providers.Clu
 	}
 
 	ui.clusters = clusters
+
+	// Pre-select clusters that already exist in kubeconfig
+	for _, cluster := range clusters {
+		if cluster.ExistsInKubeconfig {
+			clusterID := ui.getClusterID(cluster)
+			ui.selectedClusterIDs[clusterID] = true
+		}
+	}
 
 	// Filter clusters for current tab
 	filteredClusters := ui.getClustersForCurrentTab()
@@ -232,6 +244,14 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case splashFinishedMsg:
 		ui.showingSplash = false
 		return ui, nil
+	case messageTimeoutMsg:
+		ui.messageTimer--
+		if ui.messageTimer <= 0 {
+			ui.message = ""
+		}
+		return ui, tea.Tick(time.Millisecond*100, func(t time.Time) tea.Msg {
+			return messageTimeoutMsg{}
+		})
 	case tea.KeyMsg:
 		if ui.showingSplash {
 			// Allow skipping splash with any key
@@ -268,6 +288,17 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				selectedIndex := ui.list.Index()
 				if selectedIndex < len(ui.list.Items()) {
 					item := ui.list.Items()[selectedIndex].(clusterItem)
+					
+					// Prevent deselection of pre-selected clusters that already exist in kubeconfig
+					if item.cluster.ExistsInKubeconfig && item.selected {
+						// This cluster already exists and is selected - don't allow deselection
+						ui.message = "🔒 This cluster is locked and cannot be deselected (it already exists in kubeconfig)"
+						ui.messageTimer = 50 // Show message for ~5 seconds
+						return ui, tea.Tick(time.Millisecond*100, func(t time.Time) tea.Msg {
+							return messageTimeoutMsg{}
+						})
+					}
+					
 					item.selected = !item.selected
 					// Update persistent selection tracking
 					clusterID := ui.getClusterID(item.cluster)
@@ -286,6 +317,17 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				selectedIndex := ui.list.Index()
 				if selectedIndex < len(ui.list.Items()) {
 					item := ui.list.Items()[selectedIndex].(clusterItem)
+					
+					// Prevent deselection of pre-selected clusters that already exist in kubeconfig
+					if item.cluster.ExistsInKubeconfig && item.selected {
+						// This cluster already exists and is selected - don't allow deselection
+						ui.message = "🔒 This cluster is locked and cannot be deselected (it already exists in kubeconfig)"
+						ui.messageTimer = 50 // Show message for ~5 seconds
+						return ui, tea.Tick(time.Millisecond*100, func(t time.Time) tea.Msg {
+							return messageTimeoutMsg{}
+						})
+					}
+					
 					item.selected = !item.selected
 					// Update persistent selection tracking
 					clusterID := ui.getClusterID(item.cluster)
@@ -334,17 +376,27 @@ func (ui OrbitUI) View() string {
 
 	title := titleStyle.Render("🚀 Orbit - Kubernetes Cluster Manager")
 	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • Ctrl+C: Quit • /: Filter")
+	legend := helpStyle.Render("✓: Selected • ��: Current context • 🔒: Locked (cannot be deselected) • ⚪: Not in kubeconfig • (Existing clusters are pre-selected and locked)")
 
 	// Create tabs
 	tabs := ui.renderTabs()
+
+	// Show message if there is one
+	messageDisplay := ""
+	if ui.message != "" {
+		messageStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("208")).Padding(0, 1) // Orange color for warnings
+		messageDisplay = messageStyle.Render(ui.message)
+	}
 
 	// Create main content
 	mainContent := lipgloss.JoinVertical(
 		lipgloss.Left,
 		title,
 		tabs,
+		messageDisplay,
 		ui.list.View(),
 		help,
+		legend,
 	)
 
 	if ui.showDetails && ui.selectedCluster != nil {
@@ -562,6 +614,19 @@ func (ui *OrbitUI) renderDetailsPane() string {
 	contextHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("📝 CONTEXT")
 	context := lipgloss.NewStyle().Foreground(color).Render(wrapText(cluster.ContextName, 70))
 
+	// Kubeconfig section
+	kubeconfigHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("🔗 KUBECONFIG STATUS")
+	var kubeconfigStatus string
+	if cluster.ExistsInKubeconfig {
+		if cluster.IsCurrentContext {
+			kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render("🔵 CURRENT CONTEXT") // Green
+		} else {
+			kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render("✓ EXISTS AS: " + cluster.ExistingContext + " (Pre-selected)") // Yellow/Orange
+		}
+	} else {
+		kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("⚪ NOT IN KUBECONFIG") // Gray
+	}
+
 	// Combine all sections with consistent spacing
 	sections := []string{
 		header,
@@ -576,6 +641,9 @@ func (ui *OrbitUI) renderDetailsPane() string {
 		"",
 		contextHeader,
 		context,
+		"",
+		kubeconfigHeader,
+		kubeconfigStatus,
 	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, sections...)
@@ -583,6 +651,7 @@ func (ui *OrbitUI) renderDetailsPane() string {
 
 // Message types
 type splashFinishedMsg struct{}
+type messageTimeoutMsg struct{}
 
 // List item implementation
 type clusterItem struct {
@@ -611,6 +680,17 @@ func (i clusterItem) Title() string {
 		selected = "✓"
 	}
 
+	// Show existing kubeconfig indicator
+	existingIndicator := ""
+	if i.cluster.ExistsInKubeconfig {
+		if i.cluster.IsCurrentContext {
+			existingIndicator = " 🔵🔒" // Blue dot + lock for current context
+		} else {
+			existingIndicator = " 🔒" // Lock for pre-selected clusters
+		}
+		// Note: Existing clusters are pre-selected, so the selection ✓ will show naturally
+	}
+
 	// Color the cluster name based on provider
 	var clusterName string
 	switch i.cluster.Provider {
@@ -624,7 +704,7 @@ func (i clusterItem) Title() string {
 		clusterName = i.cluster.Name
 	}
 
-	return fmt.Sprintf("%s %s %s (%s)", selected, status, clusterName, i.cluster.Provider)
+	return fmt.Sprintf("%s %s %s%s (%s)", selected, status, clusterName, existingIndicator, i.cluster.Provider)
 }
 
 func (i clusterItem) Description() string {
@@ -654,8 +734,20 @@ func (i clusterItem) Description() string {
 		resourceID = i.cluster.ResourceID
 	}
 
-	return fmt.Sprintf("Region: %s | Version: %s | Status: %s | ID: %s",
-		regionColor, i.cluster.Version, i.cluster.Status, resourceID)
+	// Add kubeconfig status information
+	kubeconfigInfo := ""
+	if i.cluster.ExistsInKubeconfig {
+		if i.cluster.IsCurrentContext {
+			kubeconfigInfo = " | 🔵 Current Context (Locked - cannot be deselected)"
+		} else {
+			kubeconfigInfo = fmt.Sprintf(" | ✓ Exists as: %s (Pre-selected, Locked - cannot be deselected)", i.cluster.ExistingContext)
+		}
+	} else {
+		kubeconfigInfo = " | ⚪ Not in kubeconfig"
+	}
+
+	return fmt.Sprintf("Region: %s | Version: %s | Status: %s | ID: %s%s",
+		regionColor, i.cluster.Version, i.cluster.Status, resourceID, kubeconfigInfo)
 }
 
 func (i clusterItem) FilterValue() string {

@@ -27,6 +27,10 @@ type Cluster struct {
 	Certificate string    `json:"certificate"`
 	ContextName string    `json:"context_name"`
 	Project     string    `json:"project"`
+	// New fields for tracking existing kubeconfig entries
+	ExistsInKubeconfig bool   `json:"exists_in_kubeconfig"`
+	ExistingContext    string `json:"existing_context"`
+	IsCurrentContext   bool   `json:"is_current_context"`
 }
 
 // AddToKubeconfig adds the cluster to the local kubeconfig
