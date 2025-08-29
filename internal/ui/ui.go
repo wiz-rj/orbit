@@ -24,11 +24,13 @@ type OrbitUI struct {
 	contextSelectionList list.Model
 	// Add persistent selection tracking
 	selectedClusterIDs map[string]bool // Track selected clusters by unique ID
-	message            string           // Temporary message for user feedback
-	messageTimer       int              // Timer for message display
+	message            string          // Temporary message for user feedback
+	messageTimer       int             // Timer for message display
+	unlockedClusters   map[string]bool // Track clusters that have been unlocked by user
+	debug              bool            // Enable debug logging
 }
 
-func NewOrbitUI() *OrbitUI {
+func NewOrbitUI(debug bool) *OrbitUI {
 	return &OrbitUI{
 		tabs:                 []string{"AWS EKS", "Google GKE", "Azure AKS"},
 		showingSplash:        true,
@@ -37,6 +39,15 @@ func NewOrbitUI() *OrbitUI {
 		selectedClusterIDs:   make(map[string]bool),
 		message:              "",
 		messageTimer:         0,
+		unlockedClusters:     make(map[string]bool),
+		debug:                debug,
+	}
+}
+
+// debugLog outputs debug information only when debug mode is enabled
+func (ui *OrbitUI) debugLog(format string, args ...interface{}) {
+	if ui.debug {
+		fmt.Printf(format, args...)
 	}
 }
 
@@ -45,7 +56,13 @@ func (ui *OrbitUI) getClusterID(cluster providers.Cluster) string {
 	return fmt.Sprintf("%s-%s-%s", cluster.Provider, cluster.Name, cluster.ResourceID)
 }
 
-func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) ([]providers.Cluster, error) {
+// ClusterSelectionResult contains the result of cluster selection
+type ClusterSelectionResult struct {
+	SelectedClusters []providers.Cluster // Clusters that are currently selected
+	AllClusters      []providers.Cluster // All clusters with their selection status
+}
+
+func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) (*ClusterSelectionResult, error) {
 	if len(clusters) == 0 {
 		return nil, fmt.Errorf("no clusters to select from")
 	}
@@ -53,12 +70,19 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) ([]providers.Clu
 	ui.clusters = clusters
 
 	// Pre-select clusters that already exist in kubeconfig
+	ui.debugLog("🔍 DEBUG: Pre-selecting clusters that exist in kubeconfig:\n")
 	for _, cluster := range clusters {
 		if cluster.ExistsInKubeconfig {
 			clusterID := ui.getClusterID(cluster)
 			ui.selectedClusterIDs[clusterID] = true
+			// Also update the cluster object's Selected field
+			cluster.Selected = true
+			ui.debugLog("   ✅ Pre-selected: %s (ID: %s)\n", cluster.Name, clusterID)
+		} else {
+			ui.debugLog("   ⚪ Not pre-selected: %s (doesn't exist in kubeconfig)\n", cluster.Name)
 		}
 	}
+	ui.debugLog("\n")
 
 	// Filter clusters for current tab
 	filteredClusters := ui.getClustersForCurrentTab()
@@ -71,7 +95,14 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) ([]providers.Clu
 	for i, cluster := range filteredClusters {
 		clusterID := ui.getClusterID(cluster)
 		selected := ui.selectedClusterIDs[clusterID]
-		items[i] = clusterItem{cluster: cluster, selected: selected}
+		unlocked := ui.unlockedClusters[clusterID]
+
+		// Set the selection tracking fields
+		cluster.Preselected = cluster.ExistsInKubeconfig
+		cluster.Selected = selected
+		cluster.IsUnlocked = unlocked
+
+		items[i] = clusterItem{cluster: cluster, selected: selected, isUnlocked: unlocked}
 	}
 
 	// Create the list
@@ -94,10 +125,43 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) ([]providers.Clu
 
 	// Get selected items from persistent tracking across all tabs
 	var selectedClusters []providers.Cluster
+	var allClustersWithStatus []providers.Cluster // Track all clusters with their selection status
+
+	// Debug: Show final state of all clusters
+	ui.debugLog("🔍 DEBUG: Final cluster states before returning:\n")
 	for _, cluster := range ui.clusters {
 		clusterID := ui.getClusterID(cluster)
-		if ui.selectedClusterIDs[clusterID] {
-			selectedClusters = append(selectedClusters, cluster)
+		selected := ui.selectedClusterIDs[clusterID]
+		unlocked := ui.unlockedClusters[clusterID]
+		ui.debugLog("   - %s: ExistsInKubeconfig=%v, Selected=%v, Unlocked=%v\n",
+			cluster.Name, cluster.ExistsInKubeconfig, selected, unlocked)
+	}
+	ui.debugLog("\n")
+
+	for _, cluster := range ui.clusters {
+		clusterID := ui.getClusterID(cluster)
+		selected := ui.selectedClusterIDs[clusterID]
+		unlocked := ui.unlockedClusters[clusterID]
+
+		// Create a copy of the cluster with selection status
+		clusterWithStatus := cluster
+		clusterWithStatus.Preselected = cluster.ExistsInKubeconfig
+		clusterWithStatus.Selected = selected
+		clusterWithStatus.IsUnlocked = unlocked
+
+		// Add to all clusters list
+		allClustersWithStatus = append(allClustersWithStatus, clusterWithStatus)
+
+		// Add to selected clusters if selected
+		if selected {
+			selectedClusters = append(selectedClusters, clusterWithStatus)
+		}
+	}
+
+	// Store unlocked cluster names in the clusters for the main app to access
+	for i := range selectedClusters {
+		if ui.unlockedClusters[ui.getClusterID(selectedClusters[i])] {
+			selectedClusters[i].IsUnlocked = true
 		}
 	}
 
@@ -116,7 +180,10 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) ([]providers.Clu
 		}
 	}
 
-	return selectedClusters, nil
+	return &ClusterSelectionResult{
+		SelectedClusters: selectedClusters,
+		AllClusters:      allClustersWithStatus,
+	}, nil
 }
 
 // ContextSelectionUI for handling context selection
@@ -210,7 +277,8 @@ func (ui *OrbitUI) updateListWithPersistentSelections() {
 	for i, cluster := range filteredClusters {
 		clusterID := ui.getClusterID(cluster)
 		selected := ui.selectedClusterIDs[clusterID]
-		items[i] = clusterItem{cluster: cluster, selected: selected}
+		unlocked := ui.unlockedClusters[clusterID]
+		items[i] = clusterItem{cluster: cluster, selected: selected, isUnlocked: unlocked}
 	}
 	ui.list.SetItems(items)
 	ui.list.Title = fmt.Sprintf("Select %s Clusters", ui.tabs[ui.tabIndex])
@@ -272,6 +340,34 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					ui.selectedCluster = &item.cluster
 				}
 			}
+		case "u":
+			// Unlock/lock cluster
+			if len(ui.list.Items()) > 0 {
+				selectedIndex := ui.list.Index()
+				if selectedIndex < len(ui.list.Items()) {
+					item := ui.list.Items()[selectedIndex].(clusterItem)
+					clusterID := ui.getClusterID(item.cluster)
+
+					if item.cluster.ExistsInKubeconfig {
+						if ui.unlockedClusters[clusterID] {
+							// Re-lock the cluster
+							delete(ui.unlockedClusters, clusterID)
+							ui.message = "🔒 Cluster locked again - cannot be deselected"
+						} else {
+							// Unlock the cluster
+							ui.unlockedClusters[clusterID] = true
+							ui.message = "🔓 Cluster unlocked - can now be deselected"
+						}
+						ui.messageTimer = 50 // Show message for ~5 seconds
+
+						// Update the list to reflect the new lock status
+						ui.updateListWithPersistentSelections()
+					} else {
+						ui.message = "ℹ️  This cluster is not locked (new clusters are always selectable)"
+						ui.messageTimer = 50
+					}
+				}
+			}
 		case "left":
 			// Switch to previous tab
 			ui.tabIndex = (ui.tabIndex - 1 + len(ui.tabs)) % len(ui.tabs)
@@ -288,21 +384,38 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				selectedIndex := ui.list.Index()
 				if selectedIndex < len(ui.list.Items()) {
 					item := ui.list.Items()[selectedIndex].(clusterItem)
-					
+
 					// Prevent deselection of pre-selected clusters that already exist in kubeconfig
-					if item.cluster.ExistsInKubeconfig && item.selected {
-						// This cluster already exists and is selected - don't allow deselection
-						ui.message = "🔒 This cluster is locked and cannot be deselected (it already exists in kubeconfig)"
+					// UNLESS they have been unlocked by the user
+					if item.cluster.ExistsInKubeconfig && item.selected && !ui.unlockedClusters[ui.getClusterID(item.cluster)] {
+						// This cluster already exists and is selected - don't allow deselection unless unlocked
+						ui.message = "🔒 This cluster is locked and cannot be deselected. Press 'U' to unlock it first."
 						ui.messageTimer = 50 // Show message for ~5 seconds
 						return ui, tea.Tick(time.Millisecond*100, func(t time.Time) tea.Msg {
 							return messageTimeoutMsg{}
 						})
 					}
-					
+
 					item.selected = !item.selected
 					// Update persistent selection tracking
 					clusterID := ui.getClusterID(item.cluster)
 					ui.selectedClusterIDs[clusterID] = item.selected
+
+					// Update the cluster object's Selected field
+					item.cluster.Selected = item.selected
+
+					// Update the main clusters slice so the main app can see the selection status
+					for i, mainCluster := range ui.clusters {
+						if ui.getClusterID(mainCluster) == clusterID {
+							ui.clusters[i].Selected = item.selected
+							break
+						}
+					}
+
+					// Debug logging
+					ui.debugLog("🔍 DEBUG: Cluster %s selection changed to: %v\n", item.cluster.Name, item.selected)
+					ui.debugLog("🔍 DEBUG: Updated main clusters slice for cluster %s\n", item.cluster.Name)
+
 					// Update the item in the list
 					ui.list.Items()[selectedIndex] = item
 					// Update selected cluster for details
@@ -317,21 +430,38 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				selectedIndex := ui.list.Index()
 				if selectedIndex < len(ui.list.Items()) {
 					item := ui.list.Items()[selectedIndex].(clusterItem)
-					
+
 					// Prevent deselection of pre-selected clusters that already exist in kubeconfig
-					if item.cluster.ExistsInKubeconfig && item.selected {
-						// This cluster already exists and is selected - don't allow deselection
-						ui.message = "🔒 This cluster is locked and cannot be deselected (it already exists in kubeconfig)"
+					// UNLESS they have been unlocked by the user
+					if item.cluster.ExistsInKubeconfig && item.selected && !ui.unlockedClusters[ui.getClusterID(item.cluster)] {
+						// This cluster already exists and is selected - don't allow deselection unless unlocked
+						ui.message = "🔒 This cluster is locked and cannot be deselected. Press 'U' to unlock it first."
 						ui.messageTimer = 50 // Show message for ~5 seconds
 						return ui, tea.Tick(time.Millisecond*100, func(t time.Time) tea.Msg {
 							return messageTimeoutMsg{}
 						})
 					}
-					
+
 					item.selected = !item.selected
 					// Update persistent selection tracking
 					clusterID := ui.getClusterID(item.cluster)
 					ui.selectedClusterIDs[clusterID] = item.selected
+
+					// Update the cluster object's Selected field
+					item.cluster.Selected = item.selected
+
+					// Update the main clusters slice so the main app can see the selection status
+					for i, mainCluster := range ui.clusters {
+						if ui.getClusterID(mainCluster) == clusterID {
+							ui.clusters[i].Selected = item.selected
+							break
+						}
+					}
+
+					// Debug logging
+					ui.debugLog("🔍 DEBUG: Cluster %s selection changed to: %v\n", item.cluster.Name, item.selected)
+					ui.debugLog("🔍 DEBUG: Updated main clusters slice for cluster %s\n", item.cluster.Name)
+
 					// Update the item in the list
 					ui.list.Items()[selectedIndex] = item
 					// Update selected cluster for details
@@ -375,8 +505,8 @@ func (ui OrbitUI) View() string {
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("170")).Padding(0, 1)
 
 	title := titleStyle.Render("🚀 Orbit - Kubernetes Cluster Manager")
-	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • Ctrl+C: Quit • /: Filter")
-	legend := helpStyle.Render("✓: Selected • ��: Current context • 🔒: Locked (cannot be deselected) • ⚪: Not in kubeconfig • (Existing clusters are pre-selected and locked)")
+	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • U: Unlock/Lock Cluster • Ctrl+C: Quit • /: Filter")
+	legend := helpStyle.Render("✓: Selected • 🔵: Current context • 🔒: Locked (cannot be deselected) • 🔓: Unlocked (can be deselected) • ⚪: Not in kubeconfig • (Press 'U' to unlock locked clusters)")
 
 	// Create tabs
 	tabs := ui.renderTabs()
@@ -655,8 +785,9 @@ type messageTimeoutMsg struct{}
 
 // List item implementation
 type clusterItem struct {
-	cluster  providers.Cluster
-	selected bool
+	cluster    providers.Cluster
+	selected   bool
+	isUnlocked bool // Track if this cluster has been unlocked by the user
 }
 
 type contextSelectionItem struct {
@@ -738,9 +869,17 @@ func (i clusterItem) Description() string {
 	kubeconfigInfo := ""
 	if i.cluster.ExistsInKubeconfig {
 		if i.cluster.IsCurrentContext {
-			kubeconfigInfo = " | 🔵 Current Context (Locked - cannot be deselected)"
+			if i.isUnlocked {
+				kubeconfigInfo = " | 🔵 Current Context (Unlocked - can be deselected)"
+			} else {
+				kubeconfigInfo = " | 🔵 Current Context (Locked - cannot be deselected)"
+			}
 		} else {
-			kubeconfigInfo = fmt.Sprintf(" | ✓ Exists as: %s (Pre-selected, Locked - cannot be deselected)", i.cluster.ExistingContext)
+			if i.isUnlocked {
+				kubeconfigInfo = fmt.Sprintf(" | ✓ Exists as: %s (Pre-selected, Unlocked - can be deselected)", i.cluster.ExistingContext)
+			} else {
+				kubeconfigInfo = fmt.Sprintf(" | ✓ Exists as: %s (Pre-selected, Locked - cannot be deselected)", i.cluster.ExistingContext)
+			}
 		}
 	} else {
 		kubeconfigInfo = " | ⚪ Not in kubeconfig"
