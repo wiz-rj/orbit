@@ -31,6 +31,9 @@ type Cluster struct {
 	ExistsInKubeconfig bool   `json:"exists_in_kubeconfig"`
 	ExistingContext    string `json:"existing_context"`
 	IsCurrentContext   bool   `json:"is_current_context"`
+	IsUnlocked         bool   `json:"is_unlocked"` // Track if user has unlocked this cluster
+	Preselected        bool   `json:"preselected"` // Track if cluster was initially pre-selected
+	Selected           bool   `json:"selected"`    // Track final selection status
 }
 
 // AddToKubeconfig adds the cluster to the local kubeconfig

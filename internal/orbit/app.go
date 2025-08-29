@@ -5,28 +5,29 @@ import (
 	"log"
 	"os/exec"
 	"strings"
+	"time"
+
+	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/rmjx1/orbit/internal/providers"
 	"github.com/rmjx1/orbit/internal/ui"
 )
 
 type OrbitApp struct {
-	providers           []providers.Provider
-	ui                  *ui.OrbitUI
-	kubeconfigPath      string
-	discoveredClusters  []providers.Cluster // Store discovered clusters for reference
-	addedContexts       map[string]bool     // Track contexts added in current session
-	preExistingContexts map[string]bool     // Track contexts that existed before current session
-	debug               bool                // Enable debug logging
+	providers          []providers.Provider
+	ui                 *ui.OrbitUI
+	kubeconfigPath     string
+	discoveredClusters []providers.Cluster // Store discovered clusters for reference
+	addedContexts      map[string]bool     // Track contexts added in current session
+	debug              bool                // Enable debug logging
 }
 
 func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool) *OrbitApp {
 	app := &OrbitApp{
-		ui:                  ui.NewOrbitUI(),
-		kubeconfigPath:      kubeconfigPath,
-		addedContexts:       make(map[string]bool),
-		preExistingContexts: make(map[string]bool),
-		debug:               debug,
+		ui:             ui.NewOrbitUI(debug),
+		kubeconfigPath: kubeconfigPath,
+		addedContexts:  make(map[string]bool),
+		debug:          debug,
 	}
 
 	if mockMode {
@@ -55,8 +56,6 @@ func (app *OrbitApp) debugLog(format string, args ...interface{}) {
 
 func (app *OrbitApp) Run() error {
 	fmt.Println("🚀 Entering Orbit...")
-	fmt.Print(app.kubeconfigPath)
-
 	// Step 2 Detect locally configured credentials
 	fmt.Println("🔍 Detecting cloud credentials...")
 	availableProviders := app.detectAvailableProviders()
@@ -71,7 +70,7 @@ func (app *OrbitApp) Run() error {
 		log.Fatalf("Failed to parse kubeconfig at %s Did you specify using -k? - %v", app.kubeconfigPath, err)
 	}
 
-	fmt.Println(string(jsonData))
+	app.debugLog(string(jsonData))
 
 	// Step 4-5 List clusters from each provider and combine
 	fmt.Println("📋 Discovering Kubernetes clusters...")
@@ -106,8 +105,41 @@ func (app *OrbitApp) Run() error {
 		return fmt.Errorf("failed to select clusters: %w", err)
 	}
 
-	if len(selectedClusters) == 0 {
-		fmt.Println("No clusters selected. Exiting.")
+	// Debug: Show selection status of all clusters
+	app.debugLog("🔍 Selection Status After UI:\n")
+	for _, cluster := range selectedClusters.AllClusters {
+		status := "❌"
+		if cluster.Selected {
+			status = "✅"
+		}
+		preselected := "No"
+		if cluster.Preselected {
+			preselected = "Yes"
+		}
+		app.debugLog("   %s %s: Preselected=%s, Selected=%v\n", status, cluster.Name, preselected, cluster.Selected)
+	}
+	app.debugLog("\n")
+
+	// Check if we have any clusters to process (either selected or pre-selected that need cleanup)
+	hasSelectedClusters := len(selectedClusters.SelectedClusters) > 0
+	hasPreselectedClusters := false
+	for _, cluster := range selectedClusters.AllClusters {
+		if cluster.Preselected {
+			hasPreselectedClusters = true
+			break
+		}
+	}
+
+	if !hasSelectedClusters && !hasPreselectedClusters {
+		fmt.Println("No clusters found. Exiting.")
+		return nil
+	}
+
+	if !hasSelectedClusters {
+		fmt.Println("No clusters selected, but running cleanup for pre-selected clusters...")
+		// Run cleanup to remove deselected pre-selected clusters
+		app.cleanupUnselectedClusters(selectedClusters.SelectedClusters, selectedClusters.AllClusters)
+		fmt.Println("✨ Cleanup completed.")
 		return nil
 	}
 
@@ -115,11 +147,17 @@ func (app *OrbitApp) Run() error {
 	fmt.Println("🔗 Processing selected clusters...")
 
 	// Show summary of what will happen
-	app.showKubeconfigSummary(allClusters, selectedClusters)
+	app.showKubeconfigSummary(selectedClusters.AllClusters, selectedClusters.SelectedClusters)
 
 	// Handle single cluster case first to avoid duplicate processing
-	if len(selectedClusters) == 1 {
-		cluster := selectedClusters[0]
+	if len(selectedClusters.SelectedClusters) == 1 {
+		// Display Terraform-style plan and get user confirmation
+		if !app.showPlanAndGetConfirmation(selectedClusters.SelectedClusters, selectedClusters.AllClusters) {
+			fmt.Println("❌ Plan cancelled by user. No changes will be made.")
+			return nil
+		}
+
+		cluster := selectedClusters.SelectedClusters[0]
 
 		// Only add/update if it doesn't already exist or if it needs updating
 		if !cluster.ExistsInKubeconfig {
@@ -137,15 +175,24 @@ func (app *OrbitApp) Run() error {
 			}
 		}
 
+		// Clean up unselected clusters from kubeconfig
+		app.cleanupUnselectedClusters(selectedClusters.SelectedClusters, selectedClusters.AllClusters)
+
 		fmt.Println("✨ Done! Your clusters have been processed.")
 		return nil
 	}
 
 	// Handle multiple clusters case
+	// Display Terraform-style plan and get user confirmation
+	if !app.showPlanAndGetConfirmation(selectedClusters.SelectedClusters, selectedClusters.AllClusters) {
+		fmt.Println("❌ Plan cancelled by user. No changes will be made.")
+		return nil
+	}
+
 	var currentContextCluster *providers.Cluster
 	var otherClusters []providers.Cluster
 
-	for _, cluster := range selectedClusters {
+	for _, cluster := range selectedClusters.SelectedClusters {
 		// Check if this cluster is marked as the current context
 		if strings.Contains(cluster.ContextName, "(current)") {
 			currentContextCluster = &cluster
@@ -186,6 +233,9 @@ func (app *OrbitApp) Run() error {
 			}
 		}
 	}
+
+	// Clean up unselected clusters from kubeconfig
+	app.cleanupUnselectedClusters(selectedClusters.SelectedClusters, selectedClusters.AllClusters)
 
 	fmt.Println("✨ Done! Your clusters have been processed.")
 	return nil
@@ -251,14 +301,12 @@ func (app *OrbitApp) markExistingClusters(clusters []providers.Cluster) {
 			clusters[i].ExistsInKubeconfig = true
 			clusters[i].ExistingContext = matchingCluster.ContextName
 			clusters[i].IsCurrentContext = matchingCluster.IsCurrent
-
-			// Pre-select this cluster since it already exists in kubeconfig
-			// The UI will handle the visual selection state
-			app.preExistingContexts[matchingCluster.ContextName] = true
+			clusters[i].Preselected = true // This cluster was initially pre-selected
 
 			app.debugLog("   ✅ Found existing: %s (context: %s) - marked as pre-existing and initially selected\n",
 				clusters[i].Name, matchingCluster.ContextName)
 		} else {
+			clusters[i].Preselected = false // This cluster was not initially pre-selected
 			app.debugLog("   ⚪ No match found: %s (context: %s)\n",
 				clusters[i].Name, clusters[i].ContextName)
 		}
@@ -406,7 +454,7 @@ func (app *OrbitApp) setCurrentContext(cluster providers.Cluster) error {
 }
 
 // cleanupUnselectedClusters removes clusters from kubeconfig that were initially pre-selected but then deselected
-func (app *OrbitApp) cleanupUnselectedClusters(selectedClusters []providers.Cluster) {
+func (app *OrbitApp) cleanupUnselectedClusters(selectedClusters []providers.Cluster, allClusters []providers.Cluster) {
 	// Get all existing clusters from kubeconfig
 	existingClusters, err := providers.GetExistingClusters(app.kubeconfigPath)
 	if err != nil {
@@ -417,51 +465,164 @@ func (app *OrbitApp) cleanupUnselectedClusters(selectedClusters []providers.Clus
 	// Debug: Show what we're tracking
 	app.debugLog("🔍 Cleanup Debug Info:\n")
 	app.debugLog("   - Total existing clusters: %d\n", len(existingClusters))
-	app.debugLog("   - Pre-existing contexts tracked: %d\n", len(app.preExistingContexts))
-	app.debugLog("   - Added contexts tracked: %d\n", len(app.addedContexts))
-	app.debugLog("   - Currently selected clusters: %d\n", len(selectedClusters))
+	app.debugLog("   - Total discovered clusters: %d\n", len(allClusters))
 
-	// Show what's in preExistingContexts
-	if len(app.preExistingContexts) > 0 {
-		app.debugLog("   - Pre-existing contexts: ")
-		for contextName := range app.preExistingContexts {
-			app.debugLog("%s ", contextName)
+	// Show selection status for each cluster
+	app.debugLog("🔍 Cluster Selection Status:\n")
+	for _, cluster := range allClusters {
+		status := "❌"
+		if cluster.Selected {
+			status = "✅"
 		}
-		app.debugLog("\n")
-	}
-
-	// Show what's in addedContexts
-	if len(app.addedContexts) > 0 {
-		app.debugLog("   - Added contexts: ")
-		for context := range app.addedContexts {
-			app.debugLog("%s ", context)
+		preselected := "No"
+		if cluster.Preselected {
+			preselected = "Yes"
 		}
-		app.debugLog("\n")
+		app.debugLog("   %s %s: Preselected=%s, Selected=%v\n", status, cluster.Name, preselected, cluster.Selected)
 	}
 	app.debugLog("\n")
 
-	// Create a map of currently selected clusters by name for efficient lookup
-	selectedClusterNames := make(map[string]bool)
-	for _, cluster := range selectedClusters {
-		selectedClusterNames[cluster.Name] = true
+	// Find clusters that were initially pre-selected but are now deselected
+	var clustersToRemove []providers.Cluster
+	var currentContextCluster *providers.Cluster
+
+	// Simple logic based on the two boolean fields
+	for _, cluster := range allClusters {
+		if cluster.Preselected && !cluster.Selected {
+			// This cluster was initially pre-selected but is now deselected
+			// It should be removed from kubeconfig
+
+			app.debugLog("🗑️  Cluster %s: Preselected=true, Selected=false -> Marking for removal\n", cluster.Name)
+			app.debugLog("   - Cluster Name: %s\n", cluster.Name)
+			app.debugLog("   - Existing Context: %s\n", cluster.ExistingContext)
+			if cluster.Certificate != "" {
+				preview := cluster.Certificate
+				if len(cluster.Certificate) > 20 {
+					preview = cluster.Certificate[:20] + "..."
+				}
+				app.debugLog("   - CA Certificate: %s\n", preview)
+			} else {
+				app.debugLog("   - CA Certificate: (empty)\n")
+			}
+
+			// Find the corresponding kubeconfig entry using CA certificate as primary key
+			var found bool
+			for _, existing := range existingClusters {
+				app.debugLog("   - Checking kubeconfig entry: Cluster='%s', Context='%s'\n",
+					existing.ClusterName, existing.ContextName)
+				if existing.Cert != "" {
+					preview := existing.Cert
+					if len(existing.Cert) > 20 {
+						preview = existing.Cert[:20] + "..."
+					}
+					app.debugLog("     - CA Certificate: %s\n", preview)
+				} else {
+					app.debugLog("     - CA Certificate: (empty)\n")
+				}
+
+				// Use CA certificate as the primary key for matching
+				if existing.Cert != "" && cluster.Certificate != "" && existing.Cert == cluster.Certificate {
+					app.debugLog("   ✅ MATCH by CA certificate!\n")
+					found = true
+
+					// Skip if this context was just added in the current session
+					if app.addedContexts[existing.ContextName] {
+						app.debugLog("ℹ️  Skipping recently added context: %s (context: %s)\n",
+							existing.ClusterName, existing.ContextName)
+						continue
+					}
+
+					app.debugLog("🗑️  Found kubeconfig entry: %s (context: %s)\n",
+						existing.ClusterName, existing.ContextName)
+
+					// Create a Cluster struct for the removal function
+					clusterToRemove := providers.Cluster{
+						Name:        existing.ClusterName,
+						ContextName: existing.ContextName,
+					}
+
+					// Check if this is the current context
+					if existing.IsCurrent {
+						currentContextCluster = &clusterToRemove
+					} else {
+						clustersToRemove = append(clustersToRemove, clusterToRemove)
+					}
+					break
+				}
+			}
+
+			if !found {
+				app.debugLog("⚠️  WARNING: No matching kubeconfig entry found for cluster %s\n", cluster.Name)
+				app.debugLog("   - This cluster should exist in kubeconfig but couldn't be found\n")
+				app.debugLog("   - Available kubeconfig entries:\n")
+				for _, existing := range existingClusters {
+					app.debugLog("     - Cluster: '%s', Context: '%s'\n", existing.ClusterName, existing.ContextName)
+				}
+			}
+		} else if cluster.Preselected && cluster.Selected {
+			app.debugLog("✅ Keeping cluster %s: Preselected=true, Selected=true\n", cluster.Name)
+		} else if !cluster.Preselected && cluster.Selected {
+			app.debugLog("➕ Cluster %s: Preselected=false, Selected=true -> Will be added\n", cluster.Name)
+		} else {
+			app.debugLog("ℹ️  Cluster %s: Preselected=false, Selected=false -> No action needed\n", cluster.Name)
+		}
 	}
 
-	// Debug: Show what contexts are selected
-	app.debugLog("🔍 Currently selected clusters: ")
-	for clusterName := range selectedClusterNames {
-		app.debugLog("%s ", clusterName)
-	}
-	app.debugLog("\n")
+	// Safety check: Don't remove the current context if it would leave no contexts
+	if currentContextCluster != nil && len(selectedClusters) == 0 {
+		// Check if this is the only cluster and it was explicitly deselected
+		// Ask user for confirmation since this will leave them with no kubectl context
+		fmt.Printf("\n⚠️  WARNING: You are about to remove the current kubectl context '%s'\n", currentContextCluster.ContextName)
+		fmt.Printf("   This will leave you with no kubectl context and may affect your kubectl configuration.\n")
+		fmt.Printf("   A backup of your kubeconfig will be created before any changes.\n")
+		fmt.Printf("   Are you sure you want to proceed? (y/N): ")
 
-	// Debug: Show what contexts exist in kubeconfig
-	app.debugLog("🔍 Existing kubeconfig contexts: ")
-	for _, existing := range existingClusters {
-		app.debugLog("%s ", existing.ContextName)
-	}
-	app.debugLog("\n\n")
+		var response string
+		fmt.Scanln(&response)
 
-	// No deletion functionality - only addition is supported
-	fmt.Println("ℹ️  Deletion functionality has been disabled. Only cluster addition is supported.")
+		if response == "y" || response == "Y" {
+			app.debugLog("⚠️  User confirmed removal of current context '%s'\n", currentContextCluster.ContextName)
+			app.debugLog("   - This will leave you with no kubectl context\n")
+			app.debugLog("   - You can add clusters back later or restore from backup if needed\n")
+			clustersToRemove = append(clustersToRemove, *currentContextCluster)
+
+			fmt.Printf("✅ Confirmed. The current context will be removed.\n")
+			fmt.Printf("   A backup of your kubeconfig will be created before any changes.\n\n")
+		} else {
+			app.debugLog("ℹ️  User cancelled removal of current context '%s'\n", currentContextCluster.ContextName)
+			app.debugLog("   - Keeping current context in kubeconfig\n")
+			app.debugLog("   - No clusters will be removed\n")
+
+			fmt.Printf("❌ Cancelled. No changes will be made to your kubeconfig.\n\n")
+		}
+	} else if currentContextCluster != nil {
+		app.debugLog("⚠️  Warning: Current context '%s' will be removed. This may affect your kubectl configuration.\n",
+			currentContextCluster.ContextName)
+		clustersToRemove = append(clustersToRemove, *currentContextCluster)
+	}
+
+	// Remove unselected clusters from kubeconfig
+	if len(clustersToRemove) > 0 {
+		app.debugLog("🗑️  Summary of clusters to remove:\n")
+		for _, cluster := range clustersToRemove {
+			status := ""
+			if currentContextCluster != nil && cluster.ContextName == currentContextCluster.ContextName {
+				status = " (current context)"
+			}
+			app.debugLog("   - %s (context: %s)%s\n", cluster.Name, cluster.ContextName, status)
+		}
+		app.debugLog("\n")
+
+		app.debugLog("🗑️  Removing %d deselected clusters from kubeconfig...\n", len(clustersToRemove))
+
+		if err := app.deleteClustersFromKubeconfig(clustersToRemove); err != nil {
+			log.Printf("Warning: Failed to remove deselected clusters: %v", err)
+		} else {
+			app.debugLog("✅ Successfully removed %d deselected clusters from kubeconfig\n", len(clustersToRemove))
+		}
+	} else {
+		app.debugLog("✨ No deselected clusters to remove from kubeconfig\n")
+	}
 }
 
 // isClusterManagedByOrbit checks if a cluster was originally added by Orbit
@@ -490,37 +651,95 @@ func (app *OrbitApp) showKubeconfigSummary(allClusters, selectedClusters []provi
 	fmt.Println("📋 Kubeconfig Summary:")
 
 	// Count clusters by action
-	var toAdd, toUpdate int
+	var toAdd, toUpdate, toRemove int
 	selectedClusterNames := make(map[string]bool)
 
 	for _, cluster := range selectedClusters {
 		selectedClusterNames[cluster.Name] = true
 		if cluster.ExistsInKubeconfig {
-			toUpdate++
+			// Check if this cluster actually needs updating or just needs to be set as current context
+			if cluster.IsCurrentContext {
+				// Already current context, no action needed
+				app.debugLog("   ℹ️  Cluster %s: Already current context, no update needed\n", cluster.Name)
+			} else {
+				// Needs to be set as current context
+				toUpdate++
+				app.debugLog("   🔄 Cluster %s: Will be set as current context\n", cluster.Name)
+			}
 		} else {
 			toAdd++
+			app.debugLog("   ➕ Cluster %s: Will be added\n", cluster.Name)
 		}
 	}
 
-	// No deletion functionality - only addition is supported
+	// Count clusters that will be removed (only initially pre-selected ones that were deselected)
+	toRemove = 0
+	for _, cluster := range allClusters {
+		if cluster.Preselected && !cluster.Selected {
+			toRemove++
+		}
+	}
 
 	// Display summary
 	if toAdd > 0 {
 		fmt.Printf("   ➕ %d new clusters will be added\n", toAdd)
 	}
 	if toUpdate > 0 {
-		fmt.Printf("   🔄 %d existing clusters will be updated\n", toUpdate)
+		fmt.Printf("   🔄 %d existing clusters will be set as current context\n", toUpdate)
 	}
-	if toAdd == 0 && toUpdate == 0 {
+	if toRemove > 0 {
+		fmt.Printf("   🗑️  %d initially selected clusters will be removed (deselected)\n", toRemove)
+	}
+	if toAdd == 0 && toUpdate == 0 && toRemove == 0 {
 		fmt.Println("   ✨ No changes needed")
 	}
 
-	// Show info about deletion being disabled
-	fmt.Println("   ℹ️  Deletion functionality is disabled - existing clusters will be preserved")
+	// Show detailed summary of what will happen to each selected cluster
+	app.debugLog("\n🔍 Debug: Action Summary for Selected Clusters:\n")
+	for _, cluster := range selectedClusters {
+		if cluster.ExistsInKubeconfig {
+			if cluster.IsCurrentContext {
+				app.debugLog("   ℹ️  %s: Already current context, no action needed\n", cluster.Name)
+			} else {
+				app.debugLog("   🔄 %s: Will be set as current context\n", cluster.Name)
+			}
+		} else {
+			app.debugLog("   ➕ %s: Will be added to kubeconfig\n", cluster.Name)
+		}
+	}
 
-	// Show info about external clusters
+	// Show info about external clusters (clusters in kubeconfig not discovered by Orbit)
 	externalCount := 0
-	fmt.Printf("   ℹ️  %d external clusters will be preserved\n", externalCount)
+	var externalClusterNames []string
+
+	// Get existing clusters from kubeconfig to find external ones
+	existingClusters, err := providers.GetExistingClusters(app.kubeconfigPath)
+	if err == nil {
+		for _, existing := range existingClusters {
+			// Check if this existing cluster is managed by Orbit (found in our discovery)
+			found := false
+			for _, discovered := range allClusters {
+				if existing.Cert != "" && discovered.Certificate != "" && existing.Cert == discovered.Certificate {
+					found = true
+					break
+				}
+			}
+
+			if !found {
+				externalCount++
+				externalClusterNames = append(externalClusterNames, existing.ClusterName)
+			}
+		}
+	}
+
+	if externalCount > 0 {
+		fmt.Printf("   ℹ️  %d external clusters will be preserved (not managed by Orbit):\n", externalCount)
+		for _, name := range externalClusterNames {
+			fmt.Printf("      ℹ️  %s\n", name)
+		}
+	} else {
+		fmt.Printf("   ℹ️  %d external clusters will be preserved\n", externalCount)
+	}
 
 	// Show info about recently added contexts
 	recentlyAddedCount := 0
@@ -534,10 +753,238 @@ func (app *OrbitApp) showKubeconfigSummary(allClusters, selectedClusters []provi
 	}
 
 	// Show info about initially selected clusters
-	initiallySelectedCount := len(app.preExistingContexts)
+	initiallySelectedCount := 0
+	for _, cluster := range allClusters {
+		if cluster.Preselected {
+			initiallySelectedCount++
+		}
+	}
 	if initiallySelectedCount > 0 {
 		fmt.Printf("   📍 %d clusters were initially pre-selected\n", initiallySelectedCount)
 	}
 
+	// Debug: Show detailed selection status
+	app.debugLog("\n🔍 Debug: Detailed Selection Status:\n")
+	for _, cluster := range allClusters {
+		status := "❌"
+		if cluster.Selected {
+			status = "✅"
+		}
+		preselected := "No"
+		if cluster.Preselected {
+			preselected = "Yes"
+		}
+		app.debugLog("   %s %s: Preselected=%s, Selected=%v\n", status, cluster.Name, preselected, cluster.Selected)
+	}
+
 	fmt.Println()
+}
+
+// showPlanAndGetConfirmation displays a Terraform-style plan and gets user confirmation
+func (app *OrbitApp) showPlanAndGetConfirmation(selectedClusters, allClusters []providers.Cluster) bool {
+	fmt.Println("\n📋 Changes to Kubeconfig:")
+	fmt.Println("   This plan will make the following changes to your kubeconfig:")
+
+	// Count and categorize changes
+	var toAdd, toUpdate, toRemove int
+	var addClusters, updateClusters, removeClusters []string
+
+	// Analyze selected clusters
+	for _, cluster := range selectedClusters {
+		if cluster.ExistsInKubeconfig {
+			if cluster.IsCurrentContext {
+				// Already current context, no action needed
+				app.debugLog("   ℹ️  %s: Already current context, no action needed\n", cluster.Name)
+			} else {
+				// Needs to be set as current context
+				toUpdate++
+				updateClusters = append(updateClusters, cluster.Name)
+			}
+		} else {
+			// New cluster to add
+			toAdd++
+			addClusters = append(addClusters, cluster.Name)
+		}
+	}
+
+	// Analyze clusters to remove (deselected pre-selected clusters)
+	for _, cluster := range allClusters {
+		if cluster.Preselected && !cluster.Selected {
+			toRemove++
+			removeClusters = append(removeClusters, cluster.Name)
+		}
+	}
+
+	// Display the plan
+	if toAdd > 0 {
+		fmt.Printf("   ➕ %d clusters will be added:\n", toAdd)
+		for _, name := range addClusters {
+			fmt.Printf("      + %s\n", name)
+		}
+	}
+
+	if toUpdate > 0 {
+		fmt.Printf("   🔄 %d clusters will be set as current context:\n", toUpdate)
+		for _, name := range updateClusters {
+			fmt.Printf("      ~ %s\n", name)
+		}
+	}
+
+	if toRemove > 0 {
+		fmt.Printf("   🗑️  %d clusters will be removed:\n", toRemove)
+		for _, name := range removeClusters {
+			fmt.Printf("      - %s\n", name)
+		}
+	}
+
+	if toAdd == 0 && toUpdate == 0 && toRemove == 0 {
+		fmt.Println("   ✨ No changes needed")
+		return true
+	}
+
+	// Show current context deletion warning if applicable
+	hasCurrentContextRemoval := false
+	for _, cluster := range allClusters {
+		if cluster.Preselected && !cluster.Selected && cluster.IsCurrentContext {
+			hasCurrentContextRemoval = true
+			break
+		}
+	}
+
+	if hasCurrentContextRemoval {
+		fmt.Printf("\n⚠️  WARNING: Current context will be removed!\n")
+		fmt.Printf("   This will leave you with no kubectl context.\n")
+		fmt.Printf("   A backup of your kubeconfig will be created at: %s.backup.[timestamp]\n", app.kubeconfigPath)
+	}
+
+	// Get user confirmation
+	fmt.Printf("\nDo you want to apply this plan? (y/N): ")
+	var response string
+	fmt.Scanln(&response)
+
+	return response == "y" || response == "Y"
+}
+
+// deleteClustersFromKubeconfig removes clusters from kubeconfig using CA certificate matching
+func (app *OrbitApp) deleteClustersFromKubeconfig(clustersToRemove []providers.Cluster) error {
+	// Load the kubeconfig file
+	config, err := clientcmd.LoadFromFile(app.kubeconfigPath)
+	if err != nil {
+		return fmt.Errorf("failed to load kubeconfig: %w", err)
+	}
+
+	// Create a backup before making changes
+	backupPath := fmt.Sprintf("%s.backup.%s", app.kubeconfigPath, time.Now().Format("20060102-150405"))
+	if err := clientcmd.WriteToFile(*config, backupPath); err != nil {
+		return fmt.Errorf("failed to create backup: %w", err)
+	}
+	fmt.Printf("💾 Created backup: %s\n", backupPath)
+	app.debugLog("💾 Created backup: %s\n", backupPath)
+
+	// Track what we're deleting for logging
+	var deletedClusters []string
+	var deletedContexts []string
+	var deletedUsers []string
+	var currentContextUnset bool
+
+	// Check if we're removing the current context
+	if config.CurrentContext != "" {
+		for _, clusterToRemove := range clustersToRemove {
+			if clusterToRemove.ContextName == config.CurrentContext {
+				app.debugLog("⚠️  Warning: Current context '%s' will be unset\n", config.CurrentContext)
+				currentContextUnset = true
+				break
+			}
+		}
+	}
+
+	// For each cluster to remove, find and delete it using CA certificate matching
+	for _, clusterToRemove := range clustersToRemove {
+		app.debugLog("🔍 Looking for cluster to remove: %s (context: %s)\n", clusterToRemove.Name, clusterToRemove.ContextName)
+
+		// Find the cluster and user information BEFORE deletion
+		var clusterName, userName string
+		for ctxName, ctx := range config.Contexts {
+			if ctxName == clusterToRemove.ContextName {
+				clusterName = ctx.Cluster
+				userName = ctx.AuthInfo
+				break
+			}
+		}
+
+		if clusterName == "" {
+			app.debugLog("⚠️  Warning: Could not find cluster for context: %s\n", clusterToRemove.ContextName)
+			continue
+		}
+
+		app.debugLog("   - Found cluster: %s\n", clusterName)
+		if userName != "" {
+			app.debugLog("   - Found user: %s\n", userName)
+		} else {
+			app.debugLog("   - No user found for this context\n")
+		}
+
+		app.debugLog("🗑️  Deleting cluster: %s\n", clusterName)
+		delete(config.Clusters, clusterName)
+		deletedClusters = append(deletedClusters, clusterName)
+
+		// Delete the context
+		app.debugLog("🗑️  Deleting context: %s\n", clusterToRemove.ContextName)
+		delete(config.Contexts, clusterToRemove.ContextName)
+		deletedContexts = append(deletedContexts, clusterToRemove.ContextName)
+
+		// Check if this user is used by any other contexts (before we delete the current context)
+		userStillInUse := false
+		if userName != "" {
+			for ctxName, ctx := range config.Contexts {
+				if ctxName != clusterToRemove.ContextName && ctx.AuthInfo == userName {
+					userStillInUse = true
+					break
+				}
+			}
+
+			// Only delete the user if it's not used by other contexts
+			if !userStillInUse {
+				app.debugLog("🗑️  Deleting orphaned user: %s\n", userName)
+				delete(config.AuthInfos, userName)
+				deletedUsers = append(deletedUsers, userName)
+			} else {
+				app.debugLog("ℹ️  Keeping user: %s (still used by other contexts)\n", userName)
+			}
+		}
+	}
+
+	// Write the updated kubeconfig
+	if err := clientcmd.WriteToFile(*config, app.kubeconfigPath); err != nil {
+		return fmt.Errorf("failed to write updated kubeconfig: %w", err)
+	}
+
+	// Unset current context if it was removed
+	if currentContextUnset {
+		app.debugLog("🗑️  Unsetting current context\n")
+		config.CurrentContext = ""
+
+		// Write the updated kubeconfig again with current context unset
+		if err := clientcmd.WriteToFile(*config, app.kubeconfigPath); err != nil {
+			return fmt.Errorf("failed to write updated kubeconfig with unset current context: %w", err)
+		}
+
+		fmt.Printf("⚠️  Current context has been unset from kubeconfig\n")
+		fmt.Printf("   You can set a new current context with: kubectl config use-context <context-name>\n\n")
+	}
+
+	// Log summary of what was deleted
+	app.debugLog("✅ Deletion summary:\n")
+	app.debugLog("   - Clusters deleted: %d\n", len(deletedClusters))
+	app.debugLog("   - Contexts deleted: %d\n", len(deletedContexts))
+	app.debugLog("   - Users deleted: %d\n", len(deletedUsers))
+	if currentContextUnset {
+		app.debugLog("   - Current context unset: Yes\n")
+	}
+
+	// Show backup information
+	fmt.Printf("💾 Backup created: %s\n", backupPath)
+	fmt.Printf("   You can restore from this backup if needed\n")
+
+	return nil
 }

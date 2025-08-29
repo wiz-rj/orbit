@@ -18,11 +18,11 @@ This feature enables Orbit to intelligently manage kubeconfig entries by:
 - **Pre-selection**: Automatically select clusters that already exist in kubeconfig
 - **Locked Clusters**: Pre-selected clusters cannot be deselected (they're locked)
 - **Addition**: Add newly selected clusters to kubeconfig
+- **Deletion**: Remove deselected clusters from kubeconfig (only initially pre-selected ones)
 - **Context Management**: Set the current kubectl context
 - **External Protection**: Never modify clusters not managed by Orbit
 
 ### ❌ **What's NOT Supported:**
-- **Deletion**: Removing clusters from kubeconfig is currently disabled
 - **Updates**: Modifying existing cluster configurations
 - **Deselection of Existing**: Pre-selected clusters are locked and cannot be deselected
 
@@ -85,17 +85,27 @@ Pre-selected clusters (those that already exist in kubeconfig) are automatically
 3. **Prevents Confusion**: No risk of accidentally removing existing configurations
 4. **Simplified Workflow**: Focus on adding new clusters, not managing existing ones
 
+### **Unlocking Clusters:**
+Users can unlock locked clusters to enable deselection and deletion:
+
+- **Press 'U'**: Toggle lock/unlock status for the selected cluster
+- **Unlocked Clusters**: Can be freely selected/deselected like new clusters
+- **Re-locking**: Press 'U' again to re-lock an unlocked cluster
+- **Visual Feedback**: Clear indicators show lock/unlock status
+
 ### **Visual Indicators:**
 - **🔒 Lock Icon**: Shows that a cluster cannot be deselected
+- **🔓 Unlock Icon**: Shows that a cluster can be deselected
 - **🔵🔒 Current Context**: Blue dot + lock for the active context
 - **✓ Selected**: Checkmark shows the cluster is selected
-- **Locked Message**: Clear feedback when trying to deselect
+- **Locked Message**: Clear feedback when trying to deselect locked clusters
 
 ### **Behavior:**
 - **New Clusters**: Can be freely selected/deselected
-- **Existing Clusters**: Are pre-selected and locked (cannot be deselected)
+- **Locked Existing Clusters**: Cannot be deselected (default state)
+- **Unlocked Existing Clusters**: Can be freely selected/deselected
 - **User Feedback**: Clear message when attempting to deselect locked clusters
-- **No Data Loss**: Existing configurations are always preserved
+- **No Data Loss**: Existing configurations are preserved until explicitly unlocked
 
 ## External Cluster Protection
 
@@ -106,44 +116,118 @@ Orbit uses several mechanisms to identify and protect external clusters:
 3. **Context Tracking**: Maintain separate maps for pre-existing vs. newly added contexts
 4. **Conservative Approach**: When in doubt, preserve the cluster
 
+## Deletion Functionality
+
+### **How Deletion Works:**
+The deletion system uses a simple boolean-based approach for tracking cluster selection status:
+
+1. **Initial State Tracking**: 
+   - Each cluster has two boolean fields: `Preselected` and `Selected`
+   - `Preselected = true` for clusters that exist in both CSP and kubeconfig at startup
+   - `Preselected = false` for newly discovered clusters
+
+2. **Selection Tracking**:
+   - `Selected = true` for clusters that are currently selected by the user
+   - `Selected = false` for clusters that are currently deselected by the user
+   - UI automatically tracks selection changes in real-time
+
+3. **Deletion Logic**:
+   - **Preselected=true, Selected=false**: Cluster will be deleted (was pre-selected, now deselected)
+   - **Preselected=false, Selected=true**: Cluster will be added (newly selected)
+   - **Preselected=true, Selected=true**: No action (keep existing cluster)
+   - **Preselected=false, Selected=false**: No action (ignore unselected new cluster)
+
+4. **Safe Deletion Process**:
+   - Creates automatic backups before any changes
+   - Removes clusters, contexts, and orphaned users
+   - Only deletes clusters that were explicitly deselected
+   - Preserves external clusters and newly added ones
+
+### **What Gets Deleted:**
+- **Clusters**: The cluster configuration entries
+- **Contexts**: Associated context entries
+- **Users**: Orphaned user entries (only if not used by other contexts)
+- **Current Context**: Automatically unset if it's being removed
+
+### **Safety Features:**
+- **Automatic Backups**: Timestamped backups before any deletion
+- **Simple Boolean Logic**: Clear, predictable deletion rules
+- **Orphaned Resource Cleanup**: Removes unused users and contexts
+- **External Protection**: Never touches clusters not managed by Orbit
+- **Current Context Protection**: Warns if removing the current context
+- **User Confirmation**: Prompts for confirmation when removing the current context (which would leave no kubectl context)
+- **Automatic Context Unsetting**: Automatically unsets the current context when it's removed
+
+### **User Cleanup Process**
+When removing clusters, Orbit also cleans up associated user entries:
+
+1. **User Discovery**: Finds the user associated with each context being deleted
+2. **Usage Check**: Verifies if the user is used by any other remaining contexts
+3. **Safe Deletion**: Only deletes users that are no longer referenced by any contexts
+4. **Orphaned Cleanup**: Removes users that would otherwise be left unused in kubeconfig
+
+This ensures your kubeconfig stays clean without orphaned user entries while preserving users that are still needed by other clusters.
+
 ## Implementation Details
 
 ### **Key Data Structures**
 ```go
+type Cluster struct {
+    // ... existing fields ...
+    
+    // Selection tracking fields
+    Preselected        bool   // Was initially pre-selected (exists in kubeconfig)
+    Selected           bool   // Is currently selected by user
+    IsUnlocked         bool   // Has user unlocked this cluster for modification
+}
+
 type OrbitApp struct {
     discoveredClusters  []providers.Cluster
     addedContexts       map[string]bool     // Newly added in current session
-    preExistingContexts map[string]bool     // Existed before session
+    debug               bool                // Enable debug logging
 }
 ```
 
 ### **Key Functions**
 - `discoverClusters()`: Find and match clusters
-- `markExistingClusters()`: Identify existing kubeconfig entries
+- `markExistingClusters()`: Set Preselected field based on kubeconfig existence
 - `addClusterToKubeconfig()`: Add new clusters
 - `setCurrentContext()`: Set kubectl current context
+- `cleanupUnselectedClusters()`: Use boolean logic to determine deletions
+- `deleteClustersFromKubeconfig()`: Perform safe deletion operations
 
 ### **Safety Features**
 - **Backup Creation**: Automatic timestamped backups before modifications
 - **Validation**: Credential validation before API calls
 - **Error Handling**: Graceful fallbacks for failed operations
 - **Logging**: Comprehensive debug output for troubleshooting
+- **Simple Boolean Logic**: Clear, predictable deletion rules
 
 ## Usage Examples
 
 ### **Basic Usage**
 ```bash
-# Start Orbit with default settings
-./bin/orbit
-
-# Enable debug logging for troubleshooting
+# Run with debug mode to see detailed logging
 ./bin/orbit --debug
 
-# Use custom kubeconfig path
-./bin/orbit -k ~/.kube/config
+# Run normally
+./bin/orbit
+```
 
-# Enable mock mode for testing
-./bin/orbit --mock
+### **Deletion with Current Context**
+When you deselect a cluster that is the current context, Orbit will prompt for confirmation:
+
+```
+⚠️  WARNING: You are about to remove the current kubectl context 'my-cluster'
+   This will leave you with no kubectl context and may affect your kubectl configuration.
+   A backup of your kubeconfig will be created before any changes.
+   Are you sure you want to proceed? (y/N): y
+✅ Confirmed. The current context will be removed.
+   A backup of your kubeconfig will be created before any changes.
+
+🗑️  Removing 1 deselected clusters from kubeconfig...
+💾 Created backup: ~/.kube/config.backup.20241201-143022
+✅ Successfully removed 1 deselected clusters from kubeconfig
 ```
 
 ### **Adding New Clusters**
@@ -162,6 +246,34 @@ type OrbitApp struct {
 # Orbit will run: kubectl config use-context <context-name>
 ```
 
+### **Deleting Deselected Clusters**
+```bash
+# Deselect a pre-selected cluster in the UI
+# Orbit will automatically remove it from kubeconfig on exit
+# Uses CA certificate matching for safe deletion
+
+# To deselect a locked cluster:
+# 1. Navigate to the cluster
+# 2. Press 'U' to unlock it
+# 3. Deselect it using Space/Enter
+# 4. Exit Orbit to apply changes
+```
+
+### **Unlocking and Managing Clusters**
+```bash
+# Unlock a locked cluster:
+# - Navigate to the cluster
+# - Press 'U' to toggle lock status
+# - Unlocked clusters show 🔓 indicator
+# - Can now be freely selected/deselected
+
+# Re-lock an unlocked cluster:
+# - Navigate to the cluster
+# - Press 'U' again to re-lock
+# - Locked clusters show 🔒 indicator
+# - Cannot be deselected when locked
+```
+
 ### **Preserving External Clusters**
 ```bash
 # External clusters in kubeconfig are never modified
@@ -169,62 +281,5 @@ type OrbitApp struct {
 ```
 
 ### **Debug Mode**
-```bash
-# Enable verbose logging for troubleshooting
-./bin/orbit --debug
-
-# This will show:
-# - Cluster discovery details
-# - Matching decisions
-# - Context tracking information
-# - Processing summaries
-# - Detailed debug information
 ```
-
-## Troubleshooting
-
-### **Debug Mode**
-The `--debug` flag provides extensive logging for troubleshooting:
-
-```bash
-# Enable debug mode
-./bin/orbit --debug
 ```
-
-**Debug output includes:**
-- Cluster discovery results and matching decisions
-- Context tracking information (pre-existing vs. newly added)
-- Processing summaries and action plans
-- Detailed information about what's happening internally
-
-### **Common Issues**
-1. **Cluster Not Found**: Check cloud provider credentials and permissions
-2. **CA Certificate Mismatch**: Verify cluster endpoint and certificate validity
-3. **Context Name Conflicts**: Check for duplicate context names in kubeconfig
-
-### **Debug Output**
-Orbit provides extensive debug logging when `--debug` is enabled:
-- Cluster discovery results
-- Matching decisions
-- Context tracking information
-- Processing summaries
-
-### **Manual Verification**
-```bash
-# Check kubeconfig contents
-kubectl config view
-
-# Verify current context
-kubectl config current-context
-
-# List all contexts
-kubectl config get-contexts
-```
-
-## Future Enhancements
-
-While deletion is currently disabled, potential future features include:
-- **Smart Cleanup**: Remove only Orbit-managed clusters that are deselected
-- **Configuration Updates**: Update existing cluster configurations
-- **Bulk Operations**: Support for multiple cluster operations
-- **Policy Management**: Configurable rules for cluster management

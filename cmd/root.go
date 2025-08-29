@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"os"
+	"path/filepath"
+
 	"github.com/rmjx1/orbit/internal/orbit"
 	"github.com/spf13/cobra"
 )
@@ -33,12 +36,21 @@ func Execute() error {
 }
 
 func runOrbit(cmd *cobra.Command, args []string) error {
+	// Expand tilde in kubeconfig path to user's home directory
+	if kubeconfigPath == "~/.kube/config" {
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		kubeconfigPath = filepath.Join(homeDir, ".kube", "config")
+	}
+
 	app := orbit.NewOrbitApp(mockMode, kubeconfigPath, debug)
 	return app.Run()
 }
 
 func init() {
 	rootCmd.Flags().BoolVarP(&mockMode, "mock", "m", false, "Enable mock mode for testing (provides sample clusters)")
-	rootCmd.Flags().StringVarP(&kubeconfigPath, "kubeconfig-path", "k", "", "Pass a non-default Kubeconfig file path")
+	rootCmd.Flags().StringVarP(&kubeconfigPath, "kubeconfig-path", "k", "~/.kube/config", "Path to kubeconfig file (default: ~/.kube/config)")
 	rootCmd.Flags().BoolVarP(&debug, "debug", "d", false, "Enable debug mode")
 }
