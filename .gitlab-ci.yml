@@ -11,7 +11,7 @@ go_vuln_scan:
     - go mod download
     - go install golang.org/x/vuln/cmd/govulncheck@latest
     - govulncheck ./...
-    - go list -m -u all -show verbose
+    - go list -m -u all 
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
 
