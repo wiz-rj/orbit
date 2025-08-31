@@ -1,175 +1,227 @@
 # Orbit - Kubernetes Cluster Manager
 
-🚀 **Orbit** is a powerful CLI tool that helps you discover and manage Kubernetes clusters across multiple cloud providers (AWS EKS, Google GKE, Azure AKS) with an interactive terminal-based GUI similar to K9s.
+🚀 **Orbit** is a powerful CLI tool that helps you discover and manage Kubernetes clusters across multiple cloud providers with an interactive terminal-based GUI. Think of it as a "K9s for cluster discovery" - it automatically finds all your clusters across AWS EKS, Google GKE, and Azure AKS, then lets you pick which ones to add to your kubeconfig.
 
-## Features
+## What Orbit Does
 
-- **Multi-Cloud Support**: Automatically detects and lists clusters from AWS EKS, Google GKE, and Azure AKS
-- **Interactive GUI**: Beautiful terminal-based interface for cluster selection and management
-- **Credential Detection**: Automatically detects cloud credentials from standard locations
-- **Kubeconfig Integration**: Seamlessly adds selected clusters to your local kubeconfig
-- **Context Switching**: Optionally switch to selected clusters automatically
-- **Cross-Platform**: Works on Linux, macOS, and Windows
+Orbit solves a common problem: you have Kubernetes clusters scattered across different cloud providers, and you want to easily access them all from your local machine. Instead of manually running `aws eks get-token`, `gcloud container clusters get-credentials`, or `az aks get-credentials` for each cluster, Orbit does the heavy lifting for you.
+
+## Why Orbit?
+
+noun
+1.
+the curved path of a celestial object or spacecraft round a star, planet, or moon, especially a periodic elliptical revolution.
+
+Think of it as managing all your floating clusters in the cloud :) 
+
+### Key Features
+
+- **🔍 Multi-Cloud Discovery**: Automatically finds clusters across AWS EKS, Google GKE, and Azure AKS
+- **🔐 Smart Credential Detection**: Uses your existing cloud credentials (no extra setup needed!)
+- **🔗 Kubeconfig Integration**: Seamlessly adds selected clusters to your local kubeconfig via CSP CLI tools
+- **🔒 Smart Matching**: Recognizes clusters you've already added and won't duplicate them
+- **🎮 Context Management**: Optionally switch to your selected cluster automatically
 
 ## Quick Start
 
 ### Prerequisites
 
-- Go 1.21 or later
-- Cloud credentials configured for at least one provider:
-  - **AWS**: `~/.aws/credentials` or environment variables
-  - **GCP**: `~/.config/gcloud/` or `GOOGLE_APPLICATION_CREDENTIALS`
-  - **Azure**: `~/.azure/` or environment variables
+You'll need:
+- **Go 1.21+** (for building from source)
+- **Cloud credentials** for at least one provider (see setup below)
 
 ### Installation
 
-1. **Clone the repository**:
+1. **Clone and build**:
    ```bash
    git clone https://gitlab.com/RMJx1/orbit.git
    cd orbit
-   ```
-
-2. **Install dependencies**:
-   ```bash
-   make deps
-   ```
-
-3. **Build the application**:
-   ```bash
    make build
    ```
+   OR you can install via make install locally to your bin path.
+   ```bash
+   git clone https://gitlab.com/RMJx1/orbit.git
+   cd orbit
+   make install
+   ```
 
-4. **Run Orbit**:
+
+2. **Run Orbit**:
    ```bash
    ./bin/orbit
    ```
+   OR if installed
+   ```bash
+   orbit
+   ```
 
-### Usage
+That's it! Orbit will automatically detect your cloud credentials and start discovering clusters.
 
-Simply run the `orbit` command to start the interactive cluster discovery and management process:
+### Cloud Provider Setup
 
-```bash
-./bin/orbit
-```
+Orbit works with your existing cloud credentials - no additional setup required!
 
-The tool will:
+#### AWS EKS
+Orbit looks for credentials in:
+- `~/.aws/credentials` and `~/.aws/config`
+- Environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, etc.)
+- IAM roles (if running on EC2)
 
-1. 🔍 **Detect your cloud credentials** from standard locations
-2. 📋 **Discover Kubernetes clusters** across all configured providers
-3. 🎯 **Present an interactive GUI** for cluster selection
-4. 🔗 **Add selected clusters** to your local kubeconfig
-5. 🎯 **Optionally switch context** to the selected cluster
+#### Google GKE
+Orbit looks for credentials in:
+- `~/.config/gcloud/` (from `gcloud auth login`)
+- `GOOGLE_APPLICATION_CREDENTIALS` environment variable
+- Default service account (if running on GCP)
 
-## Interactive Interface
+#### Azure AKS
+Orbit looks for credentials in:
+- `~/.azure/` (from `az login`)
+- Environment variables (`AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, etc.)
+- Managed identity (if running on Azure)
 
-Orbit features a beautiful terminal-based GUI with the following controls:
+## How to Use Orbit
+
+### Basic Usage
+
+Orbit will:
+
+1. **Detect your credentials** from standard locations
+2. **Discover clusters** across all your cloud providers
+3. **Show an interactive interface** with all your clusters
+4. **Let you select** which clusters to add to kubeconfig
+5. **Add the clusters** and optionally set one as current context
+
+### Interactive Interface
+
+The interface is intuitive and keyboard-driven:
 
 - **↑/↓**: Navigate through clusters
 - **Space/Enter**: Select/deselect clusters
+- **←/→**: Switch between cloud provider tabs (AWS/GCP/Azure)
+- **O**: Toggle detailed cluster information
+- **U**: Unlock/lock pre-selected clusters
 - **/**: Filter clusters by name
-- **Ctrl+C**: Quit the application
+- **Ctrl+C**: Quit
 
-The interface shows:
-- ✅ Selection status
-- 🟢🟡🔴 Cluster status indicators
-- Cluster name and provider
-- Region, version, and creation date
+### Visual Indicators
 
-## Cloud Provider Support
+The interface uses clear visual cues:
+- **✓**: Selected cluster
+- **🟢**: Running/Active cluster
+- **🟡**: Stopping cluster
+- **🔴**: Stopped cluster
+- **⚠️**: Error/unknown state
+- **🔒**: Locked cluster (can't be deselected)
+- **🔓**: Unlocked cluster (can be deselected)
+- **🔵**: Current kubectl context
 
-### AWS EKS
-- Detects credentials from `~/.aws/credentials`, `~/.aws/config`, or environment variables
-- Lists all EKS clusters in your AWS account
-- Supports multiple regions
+### Cluster Information
 
-### Google GKE
-- Detects credentials from `~/.config/gcloud/` or `GOOGLE_APPLICATION_CREDENTIALS`
-- Lists all GKE clusters across all accessible projects
-- Supports both zonal and regional clusters
+Each cluster shows:
+- **Name and provider** 
+- **Region and version**
+- **Status** (running, stopped, error, etc.)
+- **Resource ID** (compact format for Azure, O will display full)
+- **Kubeconfig status** (new, existing, current context)
 
-### Azure AKS
-- Detects credentials from `~/.azure/` or environment variables
-- Lists all AKS clusters across all accessible subscriptions
-- Supports multiple resource groups
+## Advanced Features
+
+### Smart Kubeconfig Matching
+
+Orbit is smart about your existing kubeconfig:
+- **Recognizes existing clusters** by matching CA certificates
+- **Pre-selects existing clusters** so you know they're already configured
+- **Locks existing clusters** to prevent accidental removal
+- **Never touches external clusters** (ones you didn't add via Orbit)
+
+### Multi-Cluster Selection
+
+When you select multiple clusters:
+- **All selected clusters** are added to your kubeconfig
+- **One cluster** can be set as the current context
+- **Context selection prompt** appears if you select multiple clusters
+
+### Cluster Locking
+
+Pre-selected clusters (existing in kubeconfig) are locked by default:
+- **Press 'U'** to unlock a cluster and allow deselection
+- **Press 'U' again** to re-lock it
+- **Unlocked clusters** can be removed from kubeconfig if deselected
+
+### Testing with Mock Data
+
+Want to try Orbit without real credentials?
+
+```bash
+orbit --mock
+```
+
+
+This runs with sample data so you can explore the interface.
+
+## Troubleshooting
+
+### Common Issues
+
+**"No cloud credentials detected"**
+- Make sure you have credentials configured for at least one provider
+- Try running `aws configure`, `gcloud auth login`, or `az login`
+
+**"Validation failed"**
+- Check that your credentials are valid and have the right permissions
+- For AWS: try `aws sts get-caller-identity`
+- For GCP: try `gcloud auth list`
+- For Azure: try `az account show`
+
+**"No clusters found"**
+- Verify you have clusters in your cloud accounts
+- Check that your credentials have permission to list clusters
+- Some regions might not have clusters - Orbit checks all regions
+
+### Debug Mode
+
+Run with debug output to see what's happening:
+
+```bash
+orbit --debug
+```
+
+This shows detailed logs about credential detection, cluster discovery, and kubeconfig operations.
 
 ## Development
+
+### Building from Source
+
+```bash
+git clone https://gitlab.com/RMJx1/orbit.git
+cd orbit
+make deps
+make build
+```
+
+### Install from Source
+
+```bash
+git clone https://gitlab.com/RMJx1/orbit.git
+cd orbit
+make deps
+make install
+```
 
 ### Project Structure
 
 ```
 orbit/
 ├── cmd/                    # CLI commands
-│   └── root.go            # Root command
 ├── internal/
 │   ├── orbit/             # Main application logic
-│   │   └── app.go         # Application orchestrator
 │   ├── providers/         # Cloud provider implementations
-│   │   ├── provider.go    # Provider interface
-│   │   ├── aws.go         # AWS EKS provider
-│   │   ├── gcp.go         # Google GKE provider
-│   │   └── azure.go       # Azure AKS provider
-│   ├── ui/                # User interface
-│   │   └── ui.go          # Interactive terminal UI
-│   └── kubeconfig/        # Kubeconfig management
-│       └── kubeconfig.go  # Kubeconfig operations
-├── main.go                # Application entry point
-├── go.mod                 # Go module file
-├── Makefile               # Build and development tasks
-└── README.md              # This file
+│   ├── ui/                # Interactive terminal UI
+├── main.go                # Entry point
+└── Makefile               # Build tasks
 ```
 
-### Building
-
-```bash
-# Build for current platform
-make build
-
-# Build for all platforms
-make build-all
-
-# Install globally
-make install
-```
-
-### Testing
-
-```bash
-# Run tests
-make test
-
-# Run tests with coverage
-make test-coverage
-```
-
-### Code Quality
-
-```bash
-# Format code
-make fmt
-
-# Lint code
-make lint
-```
-
-## Configuration
-
-Orbit automatically detects cloud credentials from standard locations. No additional configuration is required for basic usage.
-
-### AWS Configuration
-- `~/.aws/credentials` - AWS credentials file
-- `~/.aws/config` - AWS configuration file
-- Environment variables: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
-
-### GCP Configuration
-- `~/.config/gcloud/application_default_credentials.json` - Application default credentials
-- `~/.config/gcloud/service-account-key.json` - Service account key
-- Environment variable: `GOOGLE_APPLICATION_CREDENTIALS`
-
-### Azure Configuration
-- `~/.azure/` - Azure CLI credentials
-- Environment variables: `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`
-
-## Contributing
+### Contributing
 
 1. Fork the repository
 2. Create a feature branch
@@ -179,26 +231,12 @@ Orbit automatically detects cloud credentials from standard locations. No additi
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Roadmap
-
-- [ ] Support for additional cloud providers (DigitalOcean, Linode, etc.)
-- [ ] Cluster health monitoring
-- [ ] Resource usage metrics
-- [ ] Cluster scaling operations
-- [ ] Backup and restore functionality
-- [ ] Multi-cluster operations
-- [ ] Plugin system for custom providers
-
-## Support
-
-If you encounter any issues or have questions, please:
-
-1. Check the [Issues](https://gitlab.com/RMJx1/orbit/-/issues) page
-2. Create a new issue with detailed information
-3. Include your operating system, Go version, and cloud provider details
+This project is open source. See the LICENSE file for details.
 
 ---
 
 **Happy clustering! 🚀**
+
+If you find Orbit useful, consider giving it a star or contributing to the project.
+
+Follow me on [LinkedIn](https://www.linkedin.com/in/ryanjohnstonn/) for more cloud tools and Kubernetes blogs!
