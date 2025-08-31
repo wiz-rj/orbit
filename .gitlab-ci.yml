@@ -8,7 +8,6 @@ go_vuln_scan:
   stage: scan
   image: golang:1.24.5
   script:
-    - cd src
     - go mod download
     - go install golang.org/x/vuln/cmd/govulncheck@latest
     - govulncheck ./...
