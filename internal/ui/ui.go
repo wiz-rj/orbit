@@ -20,7 +20,7 @@ type OrbitUI struct {
 	showDetails          bool
 	selectedCluster      *providers.Cluster
 	showingContextPrompt bool
-	selectedClusters     []providers.Cluster
+	selectedClusters     []providers.Cluster // needed
 	contextSelectionList list.Model
 	// Add persistent selection tracking
 	selectedClusterIDs map[string]bool // Track selected clusters by unique ID
