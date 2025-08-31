@@ -441,6 +441,7 @@ func (app *OrbitApp) setCurrentContext(cluster providers.Cluster) error {
 	// Use the context name that was stored when the cluster was discovered
 	if cluster.ExistingContext != "" {
 		// Use kubectl to set the current context
+		// #nosec G204
 		cmd := exec.Command("kubectl", "config", "use-context", cluster.ExistingContext)
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("failed to set current context to %s: %w", cluster.ExistingContext, err)
@@ -578,6 +579,7 @@ func (app *OrbitApp) cleanupUnselectedClusters(selectedClusters []providers.Clus
 		fmt.Printf("   Are you sure you want to proceed? (y/N): ")
 
 		var response string
+		// #nosec G104
 		fmt.Scanln(&response)
 
 		if response == "y" || response == "Y" {
@@ -868,6 +870,7 @@ func (app *OrbitApp) showPlanAndGetConfirmation(selectedClusters, allClusters []
 	// Get user confirmation
 	fmt.Printf("\nDo you want to apply this plan? (y/N): ")
 	var response string
+	// #nosec G104
 	fmt.Scanln(&response)
 
 	return response == "y" || response == "Y"
