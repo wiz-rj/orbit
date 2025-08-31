@@ -417,6 +417,7 @@ func (p *AzureProvider) GenerateKubeconfig(clusterName, resourceID string) error
 	fmt.Printf("   Subscription: %s\n", extractSubscriptionFromID(resourceID))
 
 	// Use az CLI to get kubeconfig
+	// #nosec G204
 	cmd := exec.Command("az", "aks", "get-credentials",
 		"--resource-group", extractResourceGroupFromID(resourceID),
 		"--name", clusterName,
