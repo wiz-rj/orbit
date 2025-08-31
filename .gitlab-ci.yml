@@ -1,0 +1,35 @@
+stages:
+  - scan
+
+
+# --- go source file scan on every merge request using govulncheck ---
+
+go_vuln_scan:
+  stage: scan
+  image: golang:1.24.5
+  script:
+    - go mod download
+    - go install golang.org/x/vuln/cmd/govulncheck@latest
+    - govulncheck ./...
+    - go list -m -u all 
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+
+# --- trivy sbom generation on every merge request ---
+
+generate_sbom_go:
+  stage: scan
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  script:
+    - trivy fs --format cyclonedx --output sbom-go.cdx.json .
+  artifacts:
+    paths:
+      - sbom-go.cdx.json
+    reports:
+      cyclonedx: sbom-go.cdx.json
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
