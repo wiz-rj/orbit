@@ -37,32 +37,11 @@ run: build
 	@echo "Running $(BINARY_NAME)..."
 	./bin/$(BINARY_NAME)
 
-# Run tests
-test:
-	@echo "Running tests..."
-	go test -v ./...
-
-# Run tests with coverage
-test-coverage:
-	@echo "Running tests with coverage..."
-	go test -v -coverprofile=coverage.out ./...
-	go tool cover -html=coverage.out
-
 # Download dependencies
 deps:
 	@echo "Downloading dependencies..."
 	go mod download
 	go mod tidy
-
-# Format code
-fmt:
-	@echo "Formatting code..."
-	go fmt ./...
-
-# Lint code
-lint:
-	@echo "Linting code..."
-	golangci-lint run
 
 # Show help
 help:
@@ -72,9 +51,5 @@ help:
 	@echo "  install       - Install the application"
 	@echo "  clean         - Clean build artifacts"
 	@echo "  run           - Run the application"
-	@echo "  test          - Run tests"
-	@echo "  test-coverage - Run tests with coverage"
 	@echo "  deps          - Download dependencies"
-	@echo "  fmt           - Format code"
-	@echo "  lint          - Lint code"
 	@echo "  help          - Show this help" 

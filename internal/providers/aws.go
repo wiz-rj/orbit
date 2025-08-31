@@ -164,17 +164,28 @@ func (p *AWSProvider) convertToCluster(cluster *types.Cluster) Cluster {
 }
 
 // GenerateKubeconfig generates a proper kubeconfig for an EKS cluster using AWS CLI
-func (p *AWSProvider) GenerateKubeconfig(clusterName, region string) error {
+func (p *AWSProvider) GenerateKubeconfig(clusterName, region string, kubeconfigPath string) error {
 	// Use AWS CLI to update kubeconfig
-	cmd := exec.Command("aws", "eks", "update-kubeconfig",
-		"--region", region,
-		"--name", clusterName)
-	fmt.Printf("aws eks update-kubeconfig --region %s --name %s", region, clusterName)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
 
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to update kubeconfig for cluster %s: %w", clusterName, err)
+	if kubeconfigPath != "" {
+		cmd := exec.Command("aws", "eks", "update-kubeconfig",
+			"--region", region,
+			"--name", clusterName,
+			"--kubeconfig", kubeconfigPath)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("failed to update kubeconfig for cluster %s: %w", clusterName, err)
+		}
+	} else {
+		cmd := exec.Command("aws", "eks", "update-kubeconfig",
+			"--region", region,
+			"--name", clusterName)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("failed to update kubeconfig for cluster %s: %w", clusterName, err)
+		}
 	}
 
 	return nil

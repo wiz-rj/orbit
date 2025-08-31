@@ -321,7 +321,7 @@ func (app *OrbitApp) addClusterToKubeconfig(cluster providers.Cluster) error {
 		for _, provider := range app.providers {
 			if provider.Name() == "AWS EKS" {
 				if awsProvider, ok := provider.(*providers.AWSProvider); ok {
-					err := awsProvider.GenerateKubeconfig(cluster.Name, cluster.Region)
+					err := awsProvider.GenerateKubeconfig(cluster.Name, cluster.Region, app.kubeconfigPath)
 					if err != nil {
 						return fmt.Errorf("failed to generate kubeconfig for %s: %w", cluster.Name, err)
 					}
@@ -662,9 +662,13 @@ func (app *OrbitApp) showKubeconfigSummary(allClusters, selectedClusters []provi
 				// Already current context, no action needed
 				app.debugLog("   ℹ️  Cluster %s: Already current context, no update needed\n", cluster.Name)
 			} else {
-				// Needs to be set as current context
-				toUpdate++
-				app.debugLog("   🔄 Cluster %s: Will be set as current context\n", cluster.Name)
+				// Check if this cluster is marked to become the current context
+				if strings.Contains(cluster.ContextName, "(current)") {
+					// This specific cluster will be set as current context
+					toUpdate++
+					app.debugLog("   🔄 Cluster %s: Will be set as current context\n", cluster.Name)
+				}
+				// Note: Other existing clusters don't count as "update" since only one can be current
 			}
 		} else {
 			toAdd++
@@ -796,9 +800,13 @@ func (app *OrbitApp) showPlanAndGetConfirmation(selectedClusters, allClusters []
 				// Already current context, no action needed
 				app.debugLog("   ℹ️  %s: Already current context, no action needed\n", cluster.Name)
 			} else {
-				// Needs to be set as current context
-				toUpdate++
-				updateClusters = append(updateClusters, cluster.Name)
+				// Check if this cluster is marked to become the current context
+				if strings.Contains(cluster.ContextName, "(current)") {
+					// This specific cluster will be set as current context
+					toUpdate++
+					updateClusters = append(updateClusters, cluster.Name)
+				}
+				// Note: Other existing clusters don't count as "update" since only one can be current
 			}
 		} else {
 			// New cluster to add
