@@ -1,4 +1,4 @@
-# Orbit - Kubernetes Cluster Manager
+# 🛰️ Orbit - Kubernetes Cluster Manager
 
 🚀 **Orbit** is a powerful CLI tool that helps you discover and manage Kubernetes clusters across multiple cloud providers with an interactive terminal-based GUI. Think of it as a "K9s for cluster discovery" - it automatically finds all your clusters across AWS EKS, Google GKE, and Azure AKS, then lets you pick which ones to add to your kubeconfig.
 

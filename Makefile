@@ -4,7 +4,7 @@
 BINARY_NAME=orbit
 
 # Build flags
-LDFLAGS=-ldflags "-X main.version=$(shell git describe --tags --always --dirty)"
+LDFLAGS=-ldflags "-X 'github.com/rmjx1/orbit/internal/ui.version=$(shell cat version.txt)' -X 'github.com/rmjx1/orbit/cmd.version=$(shell cat version.txt)'"
 
 # Default target
 all: build

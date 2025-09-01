@@ -357,7 +357,7 @@ func (ui *OrbitUI) updateListSize() {
 		listWidth = ui.windowWidth - 2 // Just leave minimal padding
 	}
 
-	listHeight := ui.windowHeight - 8 // Leave space for title, tabs, help, etc.
+	listHeight := ui.windowHeight - 12 // Leave space for title, tabs, help section (2 lines), and spacer
 
 	// Ensure minimum sizes
 	if listWidth < 80 {
@@ -628,13 +628,18 @@ func (ui OrbitUI) View() string {
 		messageDisplay = messageStyle.Render(ui.message)
 	}
 
-	// Create main content
+	// Create main content without help and legend (they will be pinned to bottom)
 	mainContent := lipgloss.JoinVertical(
 		lipgloss.Left,
 		title,
 		tabs,
 		messageDisplay,
 		ui.list.View(),
+	)
+
+	// Create the help and legend section to be pinned at the bottom
+	helpSection := lipgloss.JoinVertical(
+		lipgloss.Left,
 		help,
 		legend,
 	)
@@ -676,23 +681,50 @@ func (ui OrbitUI) View() string {
 			Width(mainContentWidth).
 			Render(mainContent)
 
-		// Use a proper split layout with responsive positioning
-		return lipgloss.JoinHorizontal(
+		// Create the main content area with details
+		mainWithDetails := lipgloss.JoinHorizontal(
 			lipgloss.Top,
 			mainContainer,
 			"  ", // Small gap between panes
 			borderedDetails,
 		)
+
+		// Combine main content with help section pinned at bottom
+		return lipgloss.JoinVertical(
+			lipgloss.Left,
+			mainWithDetails,
+			"", // Spacer
+			helpSection,
+		)
 	}
 
-	return mainContent
+	// Combine main content with help section pinned at bottom
+	return lipgloss.JoinVertical(
+		lipgloss.Left,
+		mainContent,
+		"", // Spacer
+		helpSection,
+	)
 }
 
 func (ui *OrbitUI) renderSplash() string {
-	// Use different logo based on terminal width
+	// Responsive logo sizing based on terminal width:
+	// - < 80 chars: Very compact ASCII art logo
+	// - 80-120 chars: Medium ASCII art logo
+	// - > 120 chars: Full detailed ASCII art logo
 	var logo string
-	if ui.windowWidth > 0 && ui.windowWidth < 100 {
-		// Compact logo for small terminals
+	if ui.windowWidth > 0 && ui.windowWidth < 80 {
+		// Very compact logo for small terminals
+		logo = `
+  ██████╗ ██████╗ ██████╗ ██╗████████╗
+ ██╔═══██╗██╔══██╗██╔══██╗██║╚══██╔══╝
+ ██║   ██║██████╔╝██████╔╝██║   ██║   
+ ██║   ██║██╔══██╗██╔══██╗██║   ██║   
+ ╚██████╔╝██║  ██║██████╔╝██║   ██║   
+  ╚═════╝ ╚═╝  ╚═╝╚═════╝ ╚═╝   ╚═╝   
+`
+	} else if ui.windowWidth > 0 && ui.windowWidth < 180 {
+		// Medium logo for medium terminals
 		logo = `
     ██████╗ ██████╗ ██████╗ ██╗████████╗
    ██╔═══██╗██╔══██╗██╔══██╗██║╚══██╔══╝
