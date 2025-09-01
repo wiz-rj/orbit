@@ -33,6 +33,8 @@ type OrbitUI struct {
 	windowHeight int
 }
 
+var version = "dev"
+
 func NewOrbitUI(debug bool) *OrbitUI {
 	return &OrbitUI{
 		tabs:                 []string{"AWS EKS", "Google GKE", "Azure AKS"},
@@ -614,7 +616,7 @@ func (ui OrbitUI) View() string {
 	helpStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Padding(1, 0)
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("170")).Padding(0, 1)
 
-	title := titleStyle.Render("🚀 Orbit - Kubernetes Cluster Manager")
+	title := titleStyle.Render("🚀 Orbit - Kubernetes Cluster Manager v" + version)
 	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • U: Unlock/Lock Cluster • Ctrl+C: Quit • /: Filter")
 	legend := helpStyle.Render("✓: Selected • 🔵: Current context • 🔒: Locked (cannot be deselected) • 🔓: Unlocked (can be deselected) • ⚪: Not in kubeconfig • (Press 'U' to unlock locked clusters)")
 
@@ -777,6 +779,9 @@ ____^/\___^--____/\____O______________/\/\---/\___________---__________________^
 	subtitle := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("240")).
 		Render("Multi-Cloud Kubernetes Cluster Management")
+	subsubsubtitle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("240")).
+		Render("v" + version)
 	subsubtitle := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("240")).
 		Render("by Ryan J - GitLab/RMJx1")
@@ -793,6 +798,7 @@ ____^/\___^--____/\____O______________/\/\---/\___________---__________________^
 		"",
 		title,
 		subtitle,
+		subsubsubtitle,
 		subsubtitle,
 		"",
 		loading,
