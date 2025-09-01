@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -12,7 +13,16 @@ var (
 	mockMode       bool
 	kubeconfigPath string
 	debug          bool
+	version        = "dev"
 )
+
+var versionCmd = &cobra.Command{
+	Use:   "version",
+	Short: "Print the version number of Orbit",
+	Run: func(cmd *cobra.Command, args []string) {
+		fmt.Printf("Orbit version %s\n", version)
+	},
+}
 
 var rootCmd = &cobra.Command{
 	Use:   "orbit",
@@ -27,7 +37,8 @@ Examples:
   orbit                           # Run with default settings
   orbit --debug                  # Enable debug logging
   orbit -k ~/.kube/config       # Use custom kubeconfig path
-  orbit --mock                   # Enable mock mode for testing`,
+  orbit --mock                   # Enable mock mode for testing
+  orbit version                  # Show version information`,
 	RunE: runOrbit,
 }
 
@@ -53,4 +64,7 @@ func init() {
 	rootCmd.Flags().BoolVarP(&mockMode, "mock", "m", false, "Enable mock mode for testing (provides sample clusters)")
 	rootCmd.Flags().StringVarP(&kubeconfigPath, "kubeconfig-path", "k", "~/.kube/config", "Path to kubeconfig file (default: ~/.kube/config)")
 	rootCmd.Flags().BoolVarP(&debug, "debug", "d", false, "Enable debug mode")
+
+	// Add version command
+	rootCmd.AddCommand(versionCmd)
 }
