@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"io/ioutil"
+	"net/http"
 	"strings"
 	"time"
 
@@ -34,6 +36,7 @@ type OrbitUI struct {
 }
 
 var version = "dev"
+var updateMsg string
 
 func NewOrbitUI(debug bool) *OrbitUI {
 	return &OrbitUI{
@@ -59,6 +62,32 @@ func (ui *OrbitUI) debugLog(format string, args ...interface{}) {
 // Helper function to generate unique cluster ID
 func (ui *OrbitUI) getClusterID(cluster providers.Cluster) string {
 	return fmt.Sprintf("%s-%s-%s", cluster.Provider, cluster.Name, cluster.ResourceID)
+}
+
+// check is latest version
+func checkVersion() {
+	url := "https://gitlab.com/RMJx1/orbit/-/raw/main/version.txt?ref_type=heads"
+	var body []byte
+	var err error
+
+	resp, e := http.Get(url)
+	if e == nil && resp.StatusCode == http.StatusOK {
+		body, err = ioutil.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+
+	if err != nil || body == nil {
+		updateMsg = "Could not check for updates ⚠️" // failed to fetch
+		return
+	}
+
+	latestVersion := strings.TrimSpace(string(body))
+
+	if latestVersion != version {
+		updateMsg = "New version available! 🚨 Current: " + version + ", Latest: " + latestVersion
+	} else {
+		updateMsg = "Up to date! 🎉"
+	}
 }
 
 // ClusterSelectionResult contains the result of cluster selection
@@ -616,7 +645,7 @@ func (ui OrbitUI) View() string {
 	helpStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Padding(1, 0)
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("170")).Padding(0, 1)
 
-	title := titleStyle.Render("🚀 Orbit - Kubernetes Cluster Manager v" + version)
+	title := titleStyle.Render("🚀 Orbit - Kubernetes Cluster Manager v" + version + " - " + updateMsg)
 	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • U: Unlock/Lock Cluster • Ctrl+C: Quit • /: Filter")
 	legend := helpStyle.Render("✓: Selected • 🔵: Current context • 🔒: Locked (cannot be deselected) • 🔓: Unlocked (can be deselected) • ⚪: Not in kubeconfig • (Press 'U' to unlock locked clusters)")
 
