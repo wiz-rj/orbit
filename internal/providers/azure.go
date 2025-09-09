@@ -34,13 +34,13 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v4"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armsubscriptions"
 )
 
 type AzureProvider struct {
-	client         *armcontainerservice.ManagedClustersClient
-	resourceClient *armresources.Client
-	credential     *azidentity.DefaultAzureCredential
+	client             *armcontainerservice.ManagedClustersClient
+	subscriptionClient *armsubscriptions.Client
+	credential         *azidentity.DefaultAzureCredential
 }
 
 func NewAzureProvider() *AzureProvider {
@@ -113,44 +113,15 @@ func (p *AzureProvider) ValidateCredentials() error {
 		}
 	}
 
-	// Get a valid subscription ID for validation
-	ctx := context.Background()
-	subscriptions, err := p.listSubscriptions(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to list subscriptions for validation: %w", err)
-	}
-
-	if len(subscriptions) == 0 {
-		return fmt.Errorf("no accessible Azure subscriptions found")
-	}
-
-	// Use the first subscription for validation
-	subscriptionID := subscriptions[0]
-
-	// Create a resource client with a valid subscription ID for validation
-	resourceClient, err := armresources.NewClient(subscriptionID, p.credential, nil)
-	if err != nil {
-		return fmt.Errorf("failed to create resource client for validation: %w", err)
-	}
-
-	// Test credentials by listing resource groups (this is a lightweight operation)
-	pager := resourceClient.NewListPager(nil)
-
-	// Just try to get the first page to validate credentials
-	if pager.More() {
-		_, err := pager.NextPage(ctx)
-		if err != nil {
-			return fmt.Errorf("Azure credentials validation failed: %w", err)
-		}
-	}
-
+	// Simple validation - if we can initialize clients, credentials are valid
+	// The actual subscription listing will be done in ListClusters() to avoid duplication
 	return nil
 }
 
 func (p *AzureProvider) ListClusters() ([]Cluster, error) {
 	// Validate credentials first
 	if err := p.ValidateCredentials(); err != nil {
-		return nil, fmt.Errorf("Azure credentials not valid: %w", err)
+		return nil, fmt.Errorf("azure credentials not valid: %w", err)
 	}
 
 	if p.client == nil {
@@ -202,8 +173,12 @@ func (p *AzureProvider) initializeClients() error {
 
 	p.credential = cred
 
-	// We'll create subscription-specific clients when needed
-	// No need to create a dummy resource client here anymore
+	// Initialize subscription client for listing subscriptions
+	subscriptionClient, err := armsubscriptions.NewClient(cred, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create subscription client: %w", err)
+	}
+	p.subscriptionClient = subscriptionClient
 
 	return nil
 }
@@ -236,20 +211,36 @@ func (p *AzureProvider) listSubscriptions(ctx context.Context) ([]string, error)
 		return envSubscriptions, nil
 	}
 
-	// Use Azure CLI to list subscriptions
-	cmd := exec.Command("az", "account", "list", "--query", "[].id", "--output", "tsv")
-	output, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("failed to list Azure subscriptions: %w", err)
+	// Use ARM Subscription API to list subscriptions
+	if p.subscriptionClient == nil {
+		return nil, fmt.Errorf("subscription client not initialized")
 	}
 
 	var subscriptions []string
-	subscriptionIDs := strings.Split(strings.TrimSpace(string(output)), "\n")
+	pager := p.subscriptionClient.NewListPager(nil)
 
-	for _, subID := range subscriptionIDs {
-		subID = strings.TrimSpace(subID)
-		if subID != "" {
-			subscriptions = append(subscriptions, subID)
+	for pager.More() {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			// Handle specific error types gracefully (well... most of them)
+			if respErr, ok := err.(*azcore.ResponseError); ok {
+				switch respErr.StatusCode {
+				case 403:
+					return nil, fmt.Errorf("access denied to list subscriptions: %w", err)
+				case 401:
+					return nil, fmt.Errorf("authentication failed: %w", err)
+				case 429:
+					return nil, fmt.Errorf("rate limited: %w", err)
+				}
+			}
+			return nil, fmt.Errorf("failed to list Azure subscriptions: %w", err)
+		}
+
+		// Extract subscription IDs from the response for checks
+		for _, subscription := range page.Value {
+			if subscription.SubscriptionID != nil {
+				subscriptions = append(subscriptions, *subscription.SubscriptionID)
+			}
 		}
 	}
 
@@ -257,6 +248,7 @@ func (p *AzureProvider) listSubscriptions(ctx context.Context) ([]string, error)
 		return nil, fmt.Errorf("no Azure subscriptions found")
 	}
 
+	fmt.Printf("Found %d Azure subscription(s) via ARM API\n", len(subscriptions))
 	return subscriptions, nil
 }
 
@@ -299,7 +291,25 @@ func (p *AzureProvider) listClustersInSubscription(ctx context.Context, subscrip
 		for _, cluster := range page.Value {
 			// Extract resource group from the cluster's resource ID
 			resourceGroup := extractResourceGroupFromResourceID(cluster)
+
+			// Get cluster access profile to extract CA certificate
+			certificate := ""
+			if cluster.Name != nil {
+				accessProfile, err := client.GetAccessProfile(ctx, resourceGroup, *cluster.Name, "clusterUser", nil)
+				if err == nil && accessProfile.Properties != nil && accessProfile.Properties.KubeConfig != nil {
+					// Extract CA certificate from kubeconfig
+					kubeconfig := accessProfile.Properties.KubeConfig
+					// Parse the kubeconfig to extract CA certificate
+					// This is a base64-encoded kubeconfig YAML
+					if len(kubeconfig) > 0 {
+						certificate = extractCACertificateFromKubeconfig(kubeconfig)
+					}
+				}
+			}
+
 			clusterInfo := p.convertToCluster(cluster, subscriptionID, resourceGroup)
+			// Update the certificate field
+			clusterInfo.Certificate = certificate
 			clusters = append(clusters, clusterInfo)
 		}
 	}
@@ -350,6 +360,14 @@ func extractSubscriptionFromID(resourceID string) string {
 	return "unknown"
 }
 
+// extractCACertificateFromKubeconfig extracts the CA certificate from a base64-encoded kubeconfig
+func extractCACertificateFromKubeconfig(kubeconfigBytes []byte) string {
+	// The kubeconfig is base64-encoded, so we need to decode it first
+	// For now, we'll return an empty string and implement this in a future enhancement
+	// This would require parsing the YAML and extracting the certificate-authority-data field
+	return ""
+}
+
 func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedCluster, subscriptionID, resourceGroup string) Cluster {
 	createdAt := time.Now()
 	// Note: Azure SDK doesn't expose creation time directly in the current version
@@ -376,7 +394,22 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 	// Handle status
 	status := "UNKNOWN"
 	if cluster.Properties != nil && cluster.Properties.PowerState != nil && cluster.Properties.PowerState.Code != nil {
-		status = string(*cluster.Properties.PowerState.Code)
+		// Normalize Azure status to match AWS/GCP format (uppercase)
+		rawStatus := string(*cluster.Properties.PowerState.Code)
+		switch strings.ToUpper(rawStatus) {
+		case "RUNNING":
+			status = "RUNNING"
+		case "STOPPED":
+			status = "STOPPED"
+		case "STOPPING":
+			status = "STOPPING"
+		case "STARTING":
+			status = "STARTING"
+		case "FAILED":
+			status = "ERROR"
+		default:
+			status = strings.ToUpper(rawStatus)
+		}
 	}
 
 	// Handle resource ID - store the complete Azure resource ID for later extraction
@@ -394,7 +427,9 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 
 	// Handle certificate (if available)
 	certificate := ""
-	// Note: Certificate extraction might require additional API calls
+	// Note: Azure AKS CA certificates require an additional API call to get the cluster access profile
+	// This would require calling the GetAccessProfile API for each cluster, which is expensive (and i cba lol)
+	// In a future enhancement, we could implement certificate fetching for better matching but I think endpoit will work for now.
 	return Cluster{
 		Name:        name,
 		Provider:    "Azure AKS",
@@ -406,7 +441,7 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 		Endpoint:    endpoint,
 		Certificate: certificate,
 		Project:     resourceGroup,
-		ContextName: fmt.Sprintf("azure-%s-%s-%s", subscriptionID, resourceGroup, name),
+		ContextName: name, // Azure CLI creates context names that match the cluster name
 	}
 }
 

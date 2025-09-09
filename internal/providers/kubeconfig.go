@@ -194,14 +194,14 @@ func GetExistingClusters(kubeconfigPath string) ([]ExistingCluster, error) {
 // by comparing CA certificates and server endpoints
 func FindMatchingCluster(cluster Cluster, existingClusters []ExistingCluster) *ExistingCluster {
 	for _, existing := range existingClusters {
-		// Compare CA certificates if available
+		// Compare CA certificates if available (primary method)
 		if cluster.Certificate != "" && existing.Cert != "" {
 			if cluster.Certificate == existing.Cert {
 				return &existing
 			}
 		}
 
-		// Compare server endpoints if available
+		// Compare server endpoints if available (secondary method)
 		if cluster.Endpoint != "" && existing.Server != "" {
 			// Normalize endpoints for comparison (remove protocol prefixes)
 			clusterEndpoint := normalizeEndpoint(cluster.Endpoint)
@@ -211,9 +211,17 @@ func FindMatchingCluster(cluster Cluster, existingClusters []ExistingCluster) *E
 			}
 		}
 
-		// Compare context names as a fallback
+		// Compare context names (fallback method)
 		if cluster.ContextName != "" && existing.ContextName != "" {
 			if cluster.ContextName == existing.ContextName {
+				return &existing
+			}
+		}
+
+		// For Azure clusters, also compare cluster names directly
+		// since Azure CLI often creates context names that match cluster names
+		if cluster.Provider == "Azure AKS" && cluster.Name != "" && existing.ClusterName != "" {
+			if cluster.Name == existing.ClusterName {
 				return &existing
 			}
 		}

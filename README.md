@@ -4,7 +4,7 @@
 
 ## What Orbit Does
 
-Orbit solves a common problem: you have Kubernetes clusters scattered across different cloud providers, and you want to easily access them all from your local machine. Instead of manually running `aws eks get-token`, `gcloud container clusters get-credentials`, or `az aks get-credentials` for each cluster, Orbit does the heavy lifting for you.
+Orbit solves a common problem: you have Kubernetes clusters scattered across different cloud providers, and you want to easily access them all from your local machine. Instead of manually running `aws eks update-kubeconfig`, `gcloud container clusters get-credentials`, or `az aks get-credentials` for each cluster, Orbit does the heavy lifting for you.
 
 ## Why Orbit?
 
@@ -62,22 +62,125 @@ That's it! Orbit will automatically detect your cloud credentials and start disc
 Orbit works with your existing cloud credentials - no additional setup required!
 
 #### AWS EKS
-Orbit looks for credentials in:
-- `~/.aws/credentials` and `~/.aws/config`
-- Environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, etc.)
-- IAM roles (if running on EC2)
+**Recommended (Most Secure):** IAM roles or environment variables
+- **IAM roles** (if running on EC2) - No credentials stored locally
+- **Environment variables** (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, etc.) - For CI/CD and automation
+
+**Fallback:** Local credential files
+- `~/.aws/credentials` and `~/.aws/config` - Less secure, not recommended for production
+
+**Required IAM Permissions:**
+- `eks:ListClusters` - List EKS clusters in regions
+- `eks:DescribeCluster` - Get cluster details (endpoint, certificate, etc.)
+- `sts:GetCallerIdentity` - Validate credentials
+
+**API Requirements:**
+- EKS API enabled in AWS regions where clusters exist
 
 #### Google GKE
-Orbit looks for credentials in:
-- `~/.config/gcloud/` (from `gcloud auth login`)
-- `GOOGLE_APPLICATION_CREDENTIALS` environment variable
-- Default service account (if running on GCP)
+**Recommended (Most Secure):** Service Account with Application Default Credentials
+- **Service Account Key** via `GOOGLE_APPLICATION_CREDENTIALS` environment variable - Most secure for automation
+- **Service Account Key** at `~/.config/gcloud/service-account-key.json` - Secure for local development
+- **Application Default Credentials** at `~/.config/gcloud/application_default_credentials.json` - Good for development
+
+**Fallback:** User credentials (less secure)
+- `gcloud auth login` - Interactive user authentication, not recommended for automation
+- Default service account (if running on GCP) - Automatic but limited scope
+
+**Setup for Service Account (Recommended):**
+```bash
+# Download service account key from GCP Console
+export GOOGLE_APPLICATION_CREDENTIALS="/path/to/service-account-key.json"
+```
+
+**GCP Project Discovery Options:**
+- **Default Mode** (fast): Discovers clusters in your current gcloud project only
+- **Enhanced Mode** (`orbit -r`): Discovers clusters across all accessible GCP projects
+
+| Mode | Projects Scanned | API Calls | Speed | Permissions Required |
+|------|------------------|-----------|-------|---------------------|
+| **Default** | 1 (current) | ~16 | **Very Fast** | `container.clusters.list`, `oauth2.userinfo.email` |
+| **Enhanced** (`-r`) | All accessible | ~80+ | Slower | Default + `cloudresourcemanager.projects.list` |
+
+**Performance Notes:**
+- **Default Mode**: Optimized for speed - uses environment variables when available, minimal API calls
+- **Enhanced Mode**: Comprehensive discovery but requires additional permissions and API calls
+
+**Usage Examples:**
+```bash
+orbit                    # Fast: Uses current gcloud project only
+orbit -r                 # Enhanced: Discovers all accessible GCP projects
+orbit --use-resource-manager  # Same as above
+```
+
+**How Default Projects Work with Service Accounts:**
+- **Service Account Key**: Uses the project ID from the service account key file
+- **gcloud configured**: Uses the project set via `gcloud config set project`
+- **No configuration**: Falls back to "default" project
 
 #### Azure AKS
-Orbit looks for credentials in:
-- `~/.azure/` (from `az login`)
-- Environment variables (`AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, etc.)
-- Managed identity (if running on Azure)
+**Recommended (Most Secure):** Managed Identity or Service Principal
+- **Managed Identity** - Automatically provided when running on Azure resources (VMs, AKS nodes) - Most secure, no secrets stored
+- **Service Principal** via environment variables (`AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`) - Secure for CI/CD
+
+**Fallback:** User credentials (less secure)
+- `~/.azure/` from `az login` - Interactive user authentication, not recommended for production
+
+**Required Azure Permissions:**
+- `Microsoft.Resources/subscriptions/read` - List accessible subscriptions
+- `Microsoft.ContainerService/managedClusters/read` - List AKS clusters
+- `Microsoft.ContainerService/managedClusters/listClusterUserCredential/action` - Get cluster credentials
+
+**API Requirements:**
+- Azure Resource Manager API enabled
+- Container Service API enabled in subscriptions
+
+**Cluster Matching Strategy:**
+- **Primary**: Endpoint matching (FQDN comparison) - Very reliable for Azure AKS
+- **Secondary**: Context name matching
+- **Fallback**: Cluster name matching
+- **Note**: CA certificate matching is not implemented for Azure due to API limitations (requires expensive `GetAccessProfile` calls per cluster)
+
+**Setup for Service Principal (Recommended):**
+```bash
+export AZURE_CLIENT_ID="your-client-id"
+export AZURE_CLIENT_SECRET="your-client-secret"
+export AZURE_TENANT_ID="your-tenant-id"
+```
+
+### Permission Requirements Summary
+
+| Provider | Required Permissions | API Requirements | Discovery Scope | Cluster Matching |
+|----------|---------------------|------------------|-----------------|------------------|
+| **AWS EKS** | `eks:ListClusters`, `eks:DescribeCluster`, `sts:GetCallerIdentity` | EKS API enabled | All regions in account | CA Certificate (primary) |
+| **Google GKE** | `container.clusters.list`, `oauth2.userinfo.email` | Kubernetes Engine API | Current project (default) or all projects (`-r`) | CA Certificate (primary) |
+| **Google GKE** (`-r` flag) | Above + `cloudresourcemanager.projects.list` | Above + Resource Manager API | All accessible projects | CA Certificate (primary) |
+| **Azure AKS** | `Microsoft.Resources/subscriptions/read`, `Microsoft.ContainerService/managedClusters/read`, `Microsoft.ContainerService/managedClusters/listClusterUserCredential/action` | Resource Manager + Container Service APIs | All accessible subscriptions | **Endpoint (primary)** - CA certs require expensive API calls |
+
+## Technical Notes
+
+### Cluster Matching Strategies
+
+Orbit uses different strategies to match discovered clusters with existing kubeconfig entries:
+
+**AWS EKS & Google GKE:**
+- **Primary**: CA Certificate matching (most reliable)
+- **Secondary**: Server endpoint matching
+- **Fallback**: Context name matching
+
+**Azure AKS:**
+- **Primary**: Endpoint matching (FQDN comparison) - Very reliable due to unique Azure FQDNs
+- **Secondary**: Context name matching
+- **Fallback**: Cluster name matching
+- **Note**: CA certificate matching is not implemented for Azure due to API cost considerations
+
+**Why Azure Uses Endpoint Matching:**
+Azure AKS CA certificates require an additional `GetAccessProfile` API call per cluster, which:
+- Increases API costs significantly
+- Slows down cluster discovery
+- Provides minimal benefit since Azure FQDNs are unique and stable
+
+The endpoint matching strategy provides excellent reliability for Azure AKS clusters while maintaining performance and cost efficiency.
 
 ## How to Use Orbit
 
@@ -90,6 +193,22 @@ Orbit will:
 3. **Show an interactive interface** with all your clusters
 4. **Let you select** which clusters to add to kubeconfig
 5. **Add the clusters** and optionally set one as current context
+
+### Command Line Options
+
+```bash
+orbit                           # Basic usage with default settings
+orbit --debug                   # Enable debug logging
+orbit -k ~/.kube/config        # Use custom kubeconfig path
+orbit -r                        # Enhanced GCP discovery (all projects)
+orbit --use-resource-manager    # Same as -r flag
+orbit --mock                    # Enable mock mode for testing
+orbit version                   # Show version information
+```
+
+**GCP Discovery Modes:**
+- **Default**: Fast discovery of clusters in current gcloud project
+- **Enhanced** (`-r`): Comprehensive discovery across all accessible GCP projects (requires additional permissions)
 
 ### Interactive Interface
 
@@ -237,6 +356,6 @@ This project is open source. See the LICENSE file for details.
 
 **Happy clustering! 🚀**
 
-If you find Orbit useful, consider giving it a star or contributing to the project.
+If you find Orbit useful, consider giving it a star or even contributing to the project!
 
 Follow me on [LinkedIn](https://www.linkedin.com/in/ryanjohnstonn/) for more cloud tools and Kubernetes blogs!

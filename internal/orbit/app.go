@@ -20,14 +20,16 @@ type OrbitApp struct {
 	discoveredClusters []providers.Cluster // Store discovered clusters for reference
 	addedContexts      map[string]bool     // Track contexts added in current session
 	debug              bool                // Enable debug logging
+	useResourceManager bool                // Enable Cloud Resource Manager API for GCP
 }
 
-func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool) *OrbitApp {
+func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceManager bool) *OrbitApp {
 	app := &OrbitApp{
-		ui:             ui.NewOrbitUI(debug),
-		kubeconfigPath: kubeconfigPath,
-		addedContexts:  make(map[string]bool),
-		debug:          debug,
+		ui:                 ui.NewOrbitUI(debug),
+		kubeconfigPath:     kubeconfigPath,
+		addedContexts:      make(map[string]bool),
+		debug:              debug,
+		useResourceManager: useResourceManager,
 	}
 
 	if mockMode {
@@ -39,7 +41,7 @@ func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool) *OrbitApp {
 		// Use real cloud providers
 		app.providers = []providers.Provider{
 			providers.NewAWSProvider(),
-			providers.NewGCPProvider(),
+			providers.NewGCPProvider(app.useResourceManager),
 			providers.NewAzureProvider(),
 		}
 	}
@@ -166,11 +168,15 @@ func (app *OrbitApp) Run() error {
 				log.Printf("Warning: Failed to add cluster %s: %v", cluster.Name, err)
 			} else {
 				fmt.Printf("✅ Added cluster: %s (%s) - Set as current context\n", cluster.Name, cluster.Provider)
+				// Set as current context after adding
+				if err := app.switchContext(cluster); err != nil {
+					log.Printf("Warning: Failed to set current context for %s: %v", cluster.Name, err)
+				}
 			}
 		} else {
 			// Cluster already exists, just set as current context if needed
 			fmt.Printf("ℹ️  Cluster %s (%s) already exists in kubeconfig\n", cluster.Name, cluster.Provider)
-			if err := app.setCurrentContext(cluster); err != nil {
+			if err := app.switchContext(cluster); err != nil {
 				log.Printf("Warning: Failed to set current context for %s: %v", cluster.Name, err)
 			}
 		}
@@ -224,11 +230,15 @@ func (app *OrbitApp) Run() error {
 				log.Printf("Warning: Failed to add cluster %s: %v", currentContextCluster.Name, err)
 			} else {
 				fmt.Printf("✅ Added cluster: %s (%s) - Set as current context\n", currentContextCluster.Name, currentContextCluster.Provider)
+				// Set as current context after adding
+				if err := app.switchContext(*currentContextCluster); err != nil {
+					log.Printf("Warning: Failed to set current context for %s: %v", currentContextCluster.Name, err)
+				}
 			}
 		} else {
 			// Cluster already exists, just set as current context
 			fmt.Printf("ℹ️  Cluster %s (%s) already exists, setting as current context\n", currentContextCluster.Name, currentContextCluster.Provider)
-			if err := app.setCurrentContext(*currentContextCluster); err != nil {
+			if err := app.switchContext(*currentContextCluster); err != nil {
 				log.Printf("Warning: Failed to set current context for %s: %v", currentContextCluster.Name, err)
 			}
 		}
@@ -416,16 +426,46 @@ func (app *OrbitApp) addClusterToKubeconfig(cluster providers.Cluster) error {
 }
 
 func (app *OrbitApp) switchContext(cluster providers.Cluster) error {
-	// The AWS CLI update-kubeconfig command already sets the current context
-	// No need to manually switch context for AWS EKS clusters
+	// Determine the context name to use
+	var contextName string
+
 	if cluster.Provider == "AWS EKS" {
-		fmt.Printf("✅ Context already set by AWS CLI for cluster: %s\n", cluster.Name)
-		return nil
+		// For AWS EKS, use the existing context name or cluster name
+		contextName = cluster.ExistingContext
+		if contextName == "" {
+			contextName = cluster.Name
+		}
+	} else if cluster.Provider == "Google GKE" {
+		// For GKE, use the generated context name
+		contextName = cluster.ContextName
+		if contextName == "" {
+			// Fallback to the actual GKE context name pattern
+			contextName = fmt.Sprintf("gke_%s_%s_%s", cluster.Project, cluster.Region, cluster.Name)
+		}
+	} else if cluster.Provider == "Azure AKS" {
+		// For AKS, use the existing context name or cluster name
+		contextName = cluster.ExistingContext
+		if contextName == "" {
+			contextName = cluster.Name
+		}
+	} else {
+		// For other providers, try to use existing context name
+		contextName = cluster.ExistingContext
+		if contextName == "" {
+			contextName = cluster.Name
+		}
 	}
 
-	// For other providers, we would need to implement their context switching
-	// For now, just return success since the CLI commands handle context switching
-	fmt.Printf("✅ Context switching handled by %s CLI for cluster: %s\n", cluster.Provider, cluster.Name)
+	// Clean the context name by removing UI indicators like "(current)"
+	cleanContextName := strings.TrimSuffix(contextName, " (current)")
+	cleanContextName = strings.TrimSpace(cleanContextName)
+
+	// Use kubectl to set the current context for all providers
+	cmd := exec.Command("kubectl", "config", "use-context", cleanContextName)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to set current context to %s: %w", cleanContextName, err)
+	}
+	fmt.Printf("✅ Set current context to: %s\n", cleanContextName)
 	return nil
 }
 
@@ -506,7 +546,7 @@ func (app *OrbitApp) cleanupUnselectedClusters(selectedClusters []providers.Clus
 				app.debugLog("   - CA Certificate: (empty)\n")
 			}
 
-			// Find the corresponding kubeconfig entry using CA certificate as primary key
+			// Find the corresponding kubeconfig entry using multiple matching strategies
 			var found bool
 			for _, existing := range existingClusters {
 				app.debugLog("   - Checking kubeconfig entry: Cluster='%s', Context='%s'\n",
@@ -521,9 +561,44 @@ func (app *OrbitApp) cleanupUnselectedClusters(selectedClusters []providers.Clus
 					app.debugLog("     - CA Certificate: (empty)\n")
 				}
 
-				// Use CA certificate as the primary key for matching
+				// Try multiple matching strategies
+				matched := false
+				matchReason := ""
+
+				// 1. CA certificate matching (primary for most providers)
 				if existing.Cert != "" && cluster.Certificate != "" && existing.Cert == cluster.Certificate {
-					app.debugLog("   ✅ MATCH by CA certificate!\n")
+					matched = true
+					matchReason = "CA certificate"
+				}
+
+				// 2. Server endpoint matching (secondary, works for Azure)
+				if !matched && existing.Server != "" && cluster.Endpoint != "" {
+					normalizedServer := app.normalizeEndpoint(existing.Server)
+					normalizedEndpoint := app.normalizeEndpoint(cluster.Endpoint)
+					if normalizedServer == normalizedEndpoint {
+						matched = true
+						matchReason = "server endpoint"
+					}
+				}
+
+				// 3. Context name matching (fallback)
+				if !matched && existing.ContextName != "" && cluster.ContextName != "" {
+					if existing.ContextName == cluster.ContextName {
+						matched = true
+						matchReason = "context name"
+					}
+				}
+
+				// 4. Cluster name matching (especially for Azure)
+				if !matched && existing.ClusterName != "" && cluster.Name != "" {
+					if existing.ClusterName == cluster.Name {
+						matched = true
+						matchReason = "cluster name"
+					}
+				}
+
+				if matched {
+					app.debugLog("   ✅ MATCH by %s!\n", matchReason)
 					found = true
 
 					// Skip if this context was just added in the current session
@@ -641,10 +716,20 @@ func (app *OrbitApp) clustersMatch(discovered providers.Cluster, existing provid
 	return false
 }
 
-// normalizeEndpoint normalizes server endpoints for comparison
-// This function is no longer used since deletion is disabled
+// normalizeEndpoint removes protocol prefixes and normalizes endpoints for comparison
 func (app *OrbitApp) normalizeEndpoint(endpoint string) string {
-	// Deletion functionality is disabled, so this function is not used
+	// Remove https:// or http:// prefixes
+	if len(endpoint) > 8 && endpoint[:8] == "https://" {
+		endpoint = endpoint[8:]
+	} else if len(endpoint) > 7 && endpoint[:7] == "http://" {
+		endpoint = endpoint[7:]
+	}
+
+	// Remove trailing slashes
+	if len(endpoint) > 0 && endpoint[len(endpoint)-1] == '/' {
+		endpoint = endpoint[:len(endpoint)-1]
+	}
+
 	return endpoint
 }
 
