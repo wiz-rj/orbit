@@ -994,10 +994,12 @@ func (i clusterItem) Title() string {
 		status = "🟢" // Green for active
 	case "STOPPED":
 		status = "🔴" // Red for stopped
-	case "STOPPING":
-		status = "🟡" // Yellow for stopping state
+	case "STOPPING", "STARTING":
+		status = "🟡" // Yellow for stopping/starting state
+	case "ERROR", "FAILED":
+		status = "🔴" // Red for error states
 	default:
-		status = "⚠️ " // Warning for other/error states
+		status = "⚠️ " // Warning for other/unknown states
 	}
 
 	selected := " "

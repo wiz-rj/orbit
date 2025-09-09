@@ -10,10 +10,11 @@ import (
 )
 
 var (
-	mockMode       bool
-	kubeconfigPath string
-	debug          bool
-	version        = "dev"
+	mockMode           bool
+	kubeconfigPath     string
+	debug              bool
+	useResourceManager bool
+	version            = "dev"
 )
 
 var versionCmd = &cobra.Command{
@@ -56,7 +57,7 @@ func runOrbit(cmd *cobra.Command, args []string) error {
 		kubeconfigPath = filepath.Join(homeDir, ".kube", "config")
 	}
 
-	app := orbit.NewOrbitApp(mockMode, kubeconfigPath, debug)
+	app := orbit.NewOrbitApp(mockMode, kubeconfigPath, debug, useResourceManager)
 	return app.Run()
 }
 
@@ -64,6 +65,7 @@ func init() {
 	rootCmd.Flags().BoolVarP(&mockMode, "mock", "m", false, "Enable mock mode for testing (provides sample clusters)")
 	rootCmd.Flags().StringVarP(&kubeconfigPath, "kubeconfig-path", "k", "~/.kube/config", "Path to kubeconfig file (default: ~/.kube/config)")
 	rootCmd.Flags().BoolVarP(&debug, "debug", "d", false, "Enable debug mode")
+	rootCmd.Flags().BoolVarP(&useResourceManager, "use-resource-manager", "r", false, "Use Cloud Resource Manager API to discover all accessible GCP projects (requires additional permissions)")
 
 	// Add version command
 	rootCmd.AddCommand(versionCmd)

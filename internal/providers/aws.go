@@ -74,7 +74,7 @@ func (p *AWSProvider) ValidateCredentials() error {
 }
 
 func (p *AWSProvider) ListClusters() ([]Cluster, error) {
-	// Validate credentials first
+	// validate credentials first
 	if err := p.ValidateCredentials(); err != nil {
 		return nil, fmt.Errorf("AWS credentials not valid: %w", err)
 	}
@@ -163,9 +163,10 @@ func (p *AWSProvider) convertToCluster(cluster *types.Cluster) Cluster {
 	}
 }
 
-// GenerateKubeconfig generates a proper kubeconfig for an EKS cluster using AWS CLI
+//god this was so much easier than gcp/azure lol
+
 func (p *AWSProvider) GenerateKubeconfig(clusterName, region string, kubeconfigPath string) error {
-	// Use AWS CLI to update kubeconfig
+	//  aws cli to update kubeconfig
 
 	if kubeconfigPath != "" {
 		cmd := exec.Command("aws", "eks", "update-kubeconfig",
