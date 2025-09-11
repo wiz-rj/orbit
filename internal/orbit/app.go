@@ -2,7 +2,9 @@ package orbit
 
 import (
 	"fmt"
+	"io/ioutil"
 	"log"
+	"net/http"
 	"os/exec"
 	"strings"
 	"time"
@@ -21,15 +23,21 @@ type OrbitApp struct {
 	addedContexts      map[string]bool     // Track contexts added in current session
 	debug              bool                // Enable debug logging
 	useResourceManager bool                // Enable Cloud Resource Manager API for GCP
+	awsRegion          string              // Override default region for AWS EKS clusters
 }
 
-func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceManager bool) *OrbitApp {
+func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceManager bool, awsRegion string, version string) *OrbitApp {
+	// Check version first to get update message
+	tempApp := &OrbitApp{}
+	updateMsg := tempApp.checkVersion(version)
+
 	app := &OrbitApp{
-		ui:                 ui.NewOrbitUI(debug),
+		ui:                 ui.NewOrbitUI(debug, updateMsg, version),
 		kubeconfigPath:     kubeconfigPath,
 		addedContexts:      make(map[string]bool),
 		debug:              debug,
 		useResourceManager: useResourceManager,
+		awsRegion:          awsRegion,
 	}
 
 	if mockMode {
@@ -40,7 +48,7 @@ func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceMa
 	} else {
 		// Use real cloud providers
 		app.providers = []providers.Provider{
-			providers.NewAWSProvider(),
+			providers.NewAWSProvider(app.awsRegion),
 			providers.NewGCPProvider(app.useResourceManager),
 			providers.NewAzureProvider(),
 		}
@@ -58,6 +66,7 @@ func (app *OrbitApp) debugLog(format string, args ...interface{}) {
 
 func (app *OrbitApp) Run() error {
 	fmt.Println("🚀 Entering Orbit...")
+
 	// Step 2 Detect locally configured credentials
 	fmt.Println("🔍 Detecting cloud credentials...")
 	availableProviders := app.detectAvailableProviders()
@@ -1083,4 +1092,30 @@ func (app *OrbitApp) deleteClustersFromKubeconfig(clustersToRemove []providers.C
 	fmt.Printf("   You can restore from this backup if needed\n")
 
 	return nil
+}
+
+// checkVersion checks for the latest version and returns the update message
+func (app *OrbitApp) checkVersion(version string) string {
+	//url := "https://gitlab.com/RMJx1/orbit/-/raw/main/version.txt?ref_type=heads"
+	url := "https://pastebin.com/raw/M5ebybgf"
+	var body []byte
+	var err error
+
+	resp, e := http.Get(url)
+	if e == nil && resp.StatusCode == http.StatusOK {
+		body, err = ioutil.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+
+	if err != nil || body == nil {
+		return "Could not check for updates ⚠️" // failed to fetch
+	}
+
+	latestVersion := strings.TrimSpace(string(body))
+
+	if latestVersion != version {
+		return "New version available! 🚨 v" + latestVersion
+	} else {
+		return "Up to date! 🎉"
+	}
 }

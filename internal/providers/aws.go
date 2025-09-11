@@ -17,12 +17,54 @@ import (
 )
 
 type AWSProvider struct {
-	client    *eks.Client
-	stsClient *sts.Client
+	client         *eks.Client
+	stsClient      *sts.Client
+	regionOverride string
 }
 
-func NewAWSProvider() *AWSProvider {
-	return &AWSProvider{}
+var validRegions = map[string]struct{}{
+	"us-east-1":      {},
+	"us-east-2":      {},
+	"us-west-1":      {},
+	"us-west-2":      {},
+	"af-south-1":     {},
+	"ap-east-1":      {},
+	"ap-south-1":     {},
+	"ap-south-2":     {},
+	"ap-southeast-1": {},
+	"ap-southeast-2": {},
+	"ap-southeast-3": {},
+	"ap-southeast-4": {},
+	"ap-northeast-1": {},
+	"ap-northeast-2": {},
+	"ap-northeast-3": {},
+	"ca-central-1":   {},
+	"ca-west-1":      {},
+	"eu-central-1":   {},
+	"eu-central-2":   {},
+	"eu-west-1":      {},
+	"eu-west-2":      {},
+	"eu-west-3":      {},
+	"eu-north-1":     {},
+	"eu-south-1":     {},
+	"eu-south-2":     {},
+	"il-central-1":   {},
+	"me-south-1":     {},
+	"me-central-1":   {},
+	"sa-east-1":      {},
+	"us-gov-east-1":  {},
+	"us-gov-west-1":  {},
+	"cn-north-1":     {},
+	"cn-northwest-1": {},
+}
+
+func IsValidRegion(region string) bool {
+	_, ok := validRegions[region]
+	return ok
+}
+
+func NewAWSProvider(regionOverride string) *AWSProvider {
+	return &AWSProvider{regionOverride: regionOverride}
 }
 
 func (p *AWSProvider) Name() string {
@@ -112,7 +154,16 @@ func (p *AWSProvider) ListClusters() ([]Cluster, error) {
 
 func (p *AWSProvider) initializeClients() error {
 	// Try to get region from environment or config, default to us-east-1
-	region := os.Getenv("AWS_DEFAULT_REGION")
+	region := p.regionOverride
+
+	if region != "" && !IsValidRegion(region) {
+		fmt.Printf("Invalid region: %s, using default region\n", region)
+		region = ""
+	}
+
+	if region == "" {
+		region = os.Getenv("AWS_DEFAULT_REGION")
+	}
 	if region == "" {
 		region = os.Getenv("AWS_REGION")
 	}
