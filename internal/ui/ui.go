@@ -28,14 +28,14 @@ type OrbitUI struct {
 	messageTimer       int             // Timer for message display
 	unlockedClusters   map[string]bool // Track clusters that have been unlocked by user
 	debug              bool            // Enable debug logging
+	updateMsg          string          // Version update message
+	version            string          // Version number
 	// Terminal dimensions for responsive design
 	windowWidth  int
 	windowHeight int
 }
 
-var version = "dev"
-
-func NewOrbitUI(debug bool) *OrbitUI {
+func NewOrbitUI(debug bool, updateMsg string, version string) *OrbitUI {
 	return &OrbitUI{
 		tabs:                 []string{"AWS EKS", "Google GKE", "Azure AKS"},
 		showingSplash:        true,
@@ -46,6 +46,8 @@ func NewOrbitUI(debug bool) *OrbitUI {
 		messageTimer:         0,
 		unlockedClusters:     make(map[string]bool),
 		debug:                debug,
+		updateMsg:            updateMsg,
+		version:              version,
 	}
 }
 
@@ -616,7 +618,7 @@ func (ui OrbitUI) View() string {
 	helpStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Padding(1, 0)
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("170")).Padding(0, 1)
 
-	title := titleStyle.Render("🚀 Orbit - Kubernetes Cluster Manager v" + version)
+	title := titleStyle.Render("🚀 Orbit - Multi-Cloud Provider Kubernetes Cluster Manager v" + ui.version + " - " + ui.updateMsg)
 	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • U: Unlock/Lock Cluster • Ctrl+C: Quit • /: Filter")
 	legend := helpStyle.Render("✓: Selected • 🔵: Current context • 🔒: Locked (cannot be deselected) • 🔓: Unlocked (can be deselected) • ⚪: Not in kubeconfig • (Press 'U' to unlock locked clusters)")
 
@@ -781,7 +783,7 @@ ____^/\___^--____/\____O______________/\/\---/\___________---__________________^
 		Render("Multi-Cloud Kubernetes Cluster Management")
 	subsubsubtitle := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("240")).
-		Render("v" + version)
+		Render("v" + ui.version)
 	subsubtitle := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("240")).
 		Render("by Ryan J - GitLab/RMJx1")
@@ -994,10 +996,12 @@ func (i clusterItem) Title() string {
 		status = "🟢" // Green for active
 	case "STOPPED":
 		status = "🔴" // Red for stopped
-	case "STOPPING":
-		status = "🟡" // Yellow for stopping state
+	case "STOPPING", "STARTING":
+		status = "🟡" // Yellow for stopping/starting state
+	case "ERROR", "FAILED":
+		status = "🔴" // Red for error states
 	default:
-		status = "⚠️ " // Warning for other/error states
+		status = "⚠️ " // Warning for other/unknown states
 	}
 
 	selected := " "

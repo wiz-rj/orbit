@@ -2,9 +2,79 @@
 
 All changes to Orbit will be documented here!
 
-#ALPHAS
+## ALPHAS
 
-## [0.0.2] - 2024-12-19
+## [0.0.4] - 2025-09-11
+
+## Added
+- **AWS Region Override**: Optional flag to override the default AWS Region is used compared to default set ENV Var.
+  - Allows user to specify a region manually "-a us-east-2"
+  - Checks if valid region, if not then defaults to us-east-1
+- **Version Checks**: Allows users to be notified of available updates in the UI.
+  - For Alpha it uses a test pastebin link with the hopes of using the GitRepo in future when GA/public.
+
+
+## [0.0.3] - 2025-08-30
+
+### Added
+- **Enhanced GCP Project Discovery**: Optional Cloud Resource Manager API integration for comprehensive project discovery
+  - New `--use-resource-manager` CLI flag for enhanced discovery mode
+  - Falls back to current project when API is disabled or unavailable
+  - Improved performance by avoiding unnecessary API calls in default mode
+  - Better handling of service account scenarios
+
+- **Azure ARM API Integration**: Upgraded Azure provider to use ARM Subscription API
+  - Replaced `az account list` CLI calls with native ARM API
+  - Improved reliability and performance for subscription discovery
+  - Better error handling for access denied scenarios
+
+- **Status Symbol Normalization**: Unified cluster status display across all providers
+  - Azure statuses now normalized to uppercase format (e.g., "Running" → "RUNNING")
+  - Consistent visual indicators: 🟢 for running, 🔴 for stopped/error, 🟡 for transitional states
+  - Enhanced UI status handling for better user experience
+
+- **Comprehensive Documentation**: Extensive README updates with security best practices
+  - Detailed credential setup instructions for all providers
+  - Security recommendations and permission requirements
+  - Technical notes on Azure AKS certificate limitations
+  - Provider-specific caveats and troubleshooting guides
+
+### Changed
+- **GCP Context Naming**: Fixed GKE context name generation to match `gcloud` output
+  - Changed from `gcp-{project}-{location}-{name}` to `gke_{project}_{location}_{name}`
+  - Improved compatibility with existing GKE contexts
+
+- **Azure Context Naming**: Simplified AKS context names to match `az aks get-credentials` output
+  - Changed from complex resource-based naming to simple cluster name
+  - Better integration with existing Azure contexts
+
+- **Enhanced Cluster Matching**: Improved cluster identification and cleanup logic
+  - Multiple matching strategies: CA certificate, server endpoint, context name, cluster name
+  - Better handling of Azure AKS clusters without CA certificates
+  - More reliable cluster tracking and deletion
+
+- **Context Switching**: Unified context switching logic across all providers
+  - Consistent behavior for AWS, GCP, and Azure clusters
+  - Proper handling of UI indicators in context names
+  - Automatic context switching after cluster addition
+
+### Fixed
+- **GCP Credential Validation**: Improved error handling for expired or invalid credentials
+- **Context Name Cleaning**: Removed UI indicators from context names during switching
+- **Import Dependencies**: Fixed missing Azure SDK imports and Go module issues
+
+### Technical Details
+- **GCP Provider**: Added `cloudresourcemanager/v1` API integration with optional flag
+- **Azure Provider**: Enhanced with `armsubscriptions` client for better API integration
+- **UI Components**: Improved status symbol generation and context handling
+- **Error Handling**: More graceful handling of API failures and credential issues
+- **Performance**: Optimized default GCP discovery mode for faster operation
+
+### Security
+- **Credential Management**: Added comprehensive security recommendations
+- **Permission Requirements**: Documented required IAM roles and API permissions
+- **Best Practices**: Included service account and managed identity guidance
+
 
 ### Added
 - **Responsive Logo Sizing**: Enhanced splash screen with adaptive logo sizing based on terminal width
@@ -28,7 +98,31 @@ All changes to Orbit will be documented here!
 - Updated list height calculations to accommodate new layout structure
 - Maintained backward compatibility with existing functionality
 
-## [0.0.1] - Initial Release
+## [0.0.2] - 2025-08-15
+
+### Added
+- **Responsive Logo Sizing**: Enhanced splash screen with adaptive logo sizing based on terminal width
+  - Very small terminals (< 80 width): Compact ASCII art logo
+  - Medium terminals (80-180 width): Medium ASCII art logo
+  - Large terminals (> 180 width): Full detailed ASCII art logo (thanks patorjk!)
+
+- **Bottom-Pinned Instructions**: Help text and legend are now pinned to the bottom of the screen
+  - Instructions remain visible regardless of content length
+  - Improved layout consistency across different terminal sizes
+  - Better user experience on smaller screens
+
+### Changed
+- **UI Layout**: Restructured main interface to separate help section from main content flow
+- **List Sizing**: Updated `updateListSize()` to account for pinned help section (increased height reservation from 8 to 12 lines)
+- **Responsive Design**: Improved terminal size handling for better display across different screen sizes
+
+### Technical Details
+- Enhanced `renderSplash()` function with intelligent logo selection logic
+- Modified `View()` function to use `lipgloss.JoinVertical()` for bottom-pinned layout
+- Updated list height calculations to accommodate new layout structure
+- Maintained backward compatibility with existing functionality
+
+## [0.0.1] - Initial Alpha - 2025-07-02
 
 ### Added
 - **Multi-Cloud Cluster Discovery**: Automatic discovery of Kubernetes clusters across AWS EKS, Google GKE, and Azure AKS
@@ -67,5 +161,6 @@ All changes to Orbit will be documented here!
 ## Version History
 
 **ALPHA**
+- **0.0.3**: Enhanced GCP/Azure API integration, status normalization, comprehensive documentation, and improved cluster matching
 - **0.0.2**: UI/UX improvements with responsive design and bottom-pinned instructions
 - **0.0.1**: Initial release with core multi-cloud cluster management functionality

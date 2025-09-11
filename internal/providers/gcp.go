@@ -10,18 +10,23 @@ import (
 	"time"
 
 	"golang.org/x/oauth2/google"
+	"google.golang.org/api/cloudresourcemanager/v1"
 	"google.golang.org/api/container/v1"
 	"google.golang.org/api/oauth2/v2"
 	"google.golang.org/api/option"
 )
 
 type GCPProvider struct {
-	service       *container.Service
-	oauth2Service *oauth2.Service
+	service                *container.Service
+	oauth2Service          *oauth2.Service
+	resourceManagerService *cloudresourcemanager.Service
+	useResourceManager     bool
 }
 
-func NewGCPProvider() *GCPProvider {
-	return &GCPProvider{}
+func NewGCPProvider(useResourceManager bool) *GCPProvider {
+	return &GCPProvider{
+		useResourceManager: useResourceManager,
+	}
 }
 
 func (p *GCPProvider) Name() string {
@@ -132,7 +137,15 @@ func (p *GCPProvider) ListClusters() ([]Cluster, error) {
 }
 
 func (p *GCPProvider) getCurrentProject() (string, error) {
-	// Use gcloud CLI to get the current project
+	// Try to get project from environment variable first (fastest)
+	if projectID := os.Getenv("GOOGLE_CLOUD_PROJECT"); projectID != "" {
+		return projectID, nil
+	}
+	if projectID := os.Getenv("GCLOUD_PROJECT"); projectID != "" {
+		return projectID, nil
+	}
+
+	// Try to get project from gcloud config (slower but more reliable)
 	cmd := exec.Command("gcloud", "config", "get-value", "project")
 	output, err := cmd.Output()
 	if err != nil {
@@ -150,20 +163,70 @@ func (p *GCPProvider) getCurrentProject() (string, error) {
 func (p *GCPProvider) listProjects(ctx context.Context) ([]string, error) {
 	var projects []string
 
-	// First try to get the current project from gcloud
-	if currentProject, err := p.getCurrentProject(); err == nil {
-		projects = append(projects, currentProject)
+	// Check if Resource Manager API is enabled
+	if !p.useResourceManager {
+		// Use simple approach: just the current gcloud project
+		return p.getFallbackProjects()
 	}
 
-	// Try to list all accessible projects using the Resource Manager API
-	// Note: This requires the Cloud Resource Manager API to be enabled
-	// For now, we'll use a simpler approach with common project patterns
-	// In a production environment, you'd want to use the Resource Manager API
+	// Use Cloud Resource Manager API to discover all accessible projects
+	// This is much more comprehensive than the previous approach which only
+	// used the current gcloud project. This will find clusters across all
+	// projects the user has access to.
 
-	// Add some common project patterns or try to discover from existing clusters
-	// This is a simplified approach - in a real implementation you'd use the Resource Manager API
+	// Initialize Resource Manager service if not already done
+	if p.resourceManagerService == nil {
+		if err := p.initializeResourceManagerService(ctx); err != nil {
+			// Fallback to current project if Resource Manager API fails
+			fmt.Printf("Warning: Failed to initialize Resource Manager service: %v\n", err)
+			return p.getFallbackProjects()
+		}
+	}
+
+	// Use Cloud Resource Manager API to list all accessible projects
+	req := p.resourceManagerService.Projects.List()
+
+	// Filter for active projects only
+	req.Filter("lifecycleState:ACTIVE")
+
+	// Execute the request with pagination
+	for {
+		resp, err := req.Context(ctx).Do()
+		if err != nil {
+			// If Resource Manager API fails, fallback to current project
+			fmt.Printf("Warning: Failed to list projects via Resource Manager API: %v\n", err)
+			return p.getFallbackProjects()
+		}
+
+		// Extract project IDs
+		for _, project := range resp.Projects {
+			projects = append(projects, project.ProjectId)
+		}
+
+		// Check if there are more pages
+		if resp.NextPageToken == "" {
+			break
+		}
+		req.PageToken(resp.NextPageToken)
+	}
+
+	// If no projects found via API, fallback to current project
 	if len(projects) == 0 {
-		// If no current project, try some common patterns or use a default
+		return p.getFallbackProjects()
+	}
+
+	return projects, nil
+}
+
+// getFallbackProjects returns the current gcloud project as fallback
+func (p *GCPProvider) getFallbackProjects() ([]string, error) {
+	var projects []string
+
+	// Try to get the current project from gcloud
+	if currentProject, err := p.getCurrentProject(); err == nil {
+		projects = append(projects, currentProject)
+	} else {
+		// Last resort fallback
 		projects = append(projects, "default")
 	}
 
@@ -193,8 +256,14 @@ func (p *GCPProvider) listClustersInRegion(ctx context.Context, projectID, regio
 func (p *GCPProvider) initializeServices() error {
 	ctx := context.Background()
 
+	// Only include Resource Manager scope if we're using the Resource Manager API
+	scopes := []string{container.CloudPlatformScope, oauth2.UserinfoEmailScope}
+	if p.useResourceManager {
+		scopes = append(scopes, cloudresourcemanager.CloudPlatformScope)
+	}
+
 	// Try to use default credentials
-	client, err := google.DefaultClient(ctx, container.CloudPlatformScope, oauth2.UserinfoEmailScope)
+	client, err := google.DefaultClient(ctx, scopes...)
 	if err != nil {
 		return fmt.Errorf("failed to create default client: %w", err)
 	}
@@ -211,6 +280,22 @@ func (p *GCPProvider) initializeServices() error {
 
 	p.service = service
 	p.oauth2Service = oauth2Service
+	return nil
+}
+
+func (p *GCPProvider) initializeResourceManagerService(ctx context.Context) error {
+	// Try to use default credentials with Resource Manager scope
+	client, err := google.DefaultClient(ctx, cloudresourcemanager.CloudPlatformScope)
+	if err != nil {
+		return fmt.Errorf("failed to create default client for Resource Manager: %w", err)
+	}
+
+	resourceManagerService, err := cloudresourcemanager.NewService(ctx, option.WithHTTPClient(client))
+	if err != nil {
+		return fmt.Errorf("failed to create Resource Manager service: %w", err)
+	}
+
+	p.resourceManagerService = resourceManagerService
 	return nil
 }
 
@@ -276,7 +361,7 @@ func (p *GCPProvider) convertToCluster(cluster *container.Cluster, projectID str
 		Endpoint:    endpoint,
 		Certificate: certificate,
 		Project:     projectID,
-		ContextName: fmt.Sprintf("gcp-%s-%s", projectID, cluster.Name),
+		ContextName: fmt.Sprintf("gke_%s_%s_%s", projectID, location, cluster.Name),
 	}
 }
 
@@ -298,6 +383,23 @@ func (p *GCPProvider) GenerateKubeconfig(clusterName, projectID, location string
 	fmt.Printf("gcloud container clusters get-credentials %s --project %s --region %s\n", clusterName, projectID, location)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+
+	// Actually execute the command
+	if err := cmd.Run(); err != nil {
+		// If regional fails, try zonal
+		fmt.Printf("Regional command failed, trying zonal: %v\n", err)
+		cmd = exec.Command("gcloud", "container", "clusters", "get-credentials",
+			clusterName,
+			"--project", projectID,
+			"--zone", location)
+		fmt.Printf("gcloud container clusters get-credentials %s --project %s --zone %s\n", clusterName, projectID, location)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("failed to get credentials for cluster %s: %w", clusterName, err)
+		}
+	}
 
 	return nil
 }
