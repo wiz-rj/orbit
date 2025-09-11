@@ -4,6 +4,16 @@ All changes to Orbit will be documented here!
 
 ## ALPHAS
 
+## [0.0.4] - 2025-09-11
+
+## Added
+- **AWS Region Override**: Optional flag to override the default AWS Region is used compared to default set ENV Var.
+  - Allows user to specify a region manually "-a us-east-2"
+  - Checks if valid region, if not then defaults to us-east-1
+- **Version Checks**: Allows users to be notified of available updates in the UI.
+  - For Alpha it uses a test pastebin link with the hopes of using the GitRepo in future when GA/public.
+
+
 ## [0.0.3] - 2025-08-30
 
 ### Added

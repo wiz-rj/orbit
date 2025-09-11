@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -470,6 +471,7 @@ func (app *OrbitApp) switchContext(cluster providers.Cluster) error {
 	cleanContextName = strings.TrimSpace(cleanContextName)
 
 	// Use kubectl to set the current context for all providers
+	// #nosec G204
 	cmd := exec.Command("kubectl", "config", "use-context", cleanContextName)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to set current context to %s: %w", cleanContextName, err)
@@ -1097,7 +1099,7 @@ func (app *OrbitApp) deleteClustersFromKubeconfig(clustersToRemove []providers.C
 // checkVersion checks for the latest version and returns the update message
 func (app *OrbitApp) checkVersion(version string) string {
 	//url := "https://gitlab.com/RMJx1/orbit/-/raw/main/version.txt?ref_type=heads"
-	url := "https://pastebin.com/raw/M5ebybgf"
+	url := "https://pastebin.xtz/raw/M5ebybgf"
 	var body []byte
 	var err error
 
@@ -1108,10 +1110,18 @@ func (app *OrbitApp) checkVersion(version string) string {
 	}
 
 	if err != nil || body == nil {
+		fmt.Printf("Could not check for updates ⚠️ - %v", err)
 		return "Could not check for updates ⚠️" // failed to fetch
 	}
 
 	latestVersion := strings.TrimSpace(string(body))
+
+	// Validate that the version string matches semantic versioning pattern (x.y.z)
+	versionRegex := regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	if !versionRegex.MatchString(latestVersion) {
+		fmt.Printf("Invalid version format received: %s\n", latestVersion)
+		return "Could not check for updates ⚠️"
+	}
 
 	if latestVersion != version {
 		return "New version available! 🚨 v" + latestVersion
