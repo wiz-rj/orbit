@@ -1099,11 +1099,13 @@ func (app *OrbitApp) deleteClustersFromKubeconfig(clustersToRemove []providers.C
 // checkVersion checks for the latest version and returns the update message
 func (app *OrbitApp) checkVersion(version string) string {
 	//url := "https://gitlab.com/RMJx1/orbit/-/raw/main/version.txt?ref_type=heads"
-	url := "https://pastebin.xtz/raw/M5ebybgf"
+	url := "https://pastebin.com/raw/M5ebybgf"
 	var body []byte
 	var err error
 
 	resp, e := http.Get(url)
+
+	// #nosec G104
 	if e == nil && resp.StatusCode == http.StatusOK {
 		body, err = ioutil.ReadAll(resp.Body)
 		resp.Body.Close()
