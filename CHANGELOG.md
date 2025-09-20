@@ -4,6 +4,34 @@ All changes to Orbit will be documented here!
 
 ## ALPHAS
 
+## [0.0.5] - 2025-01-XX
+
+### Added
+- **Parallel API Calls**: Enhanced cluster discovery with parallel API calls across all providers for significantly faster cluster detection and load times!
+  - AWS EKS, Google GKE, and Azure AKS clusters are now discovered concurrently
+  - Reduced discovery time from sequential to parallel execution
+  - Improved debug logging to track parallel discovery progress
+- **Quick CLI Operations**: New command-line flags for rapid cluster operations without interactive UI
+  - `--aws-add cluster-name`: Quick add AWS EKS cluster to kubeconfig
+  - `--aws-switch cluster-name`: Quick switch to AWS EKS cluster context
+  - `--gcp-add cluster-name`: Quick add Google GKE cluster to kubeconfig
+  - `--gcp-switch cluster-name`: Quick switch to Google GKE cluster context
+  - `--aks-add cluster-name`: Quick add Azure AKS cluster to kubeconfig
+  - `--aks-switch cluster-name`: Quick switch to Azure AKS cluster context
+- **Enhanced Performance**: Optimized cluster discovery and operations for better user experience
+- **CI/CD Integration**: Quick operations perfect for automation and scripting workflows
+
+### Changed
+- **Discovery Process**: Cluster discovery now uses goroutines for parallel execution across providers
+- **Command Structure**: Enhanced CLI with new quick operation flags
+- **Documentation**: Updated README with quick operation examples and usage patterns
+
+### Technical Details
+- Implemented `discoverClustersParallel()` method with sync.WaitGroup and channels
+- Added `QuickAddCluster()` and `QuickSwitchCluster()` methods for rapid operations
+- Enhanced command-line flag handling in `cmd/root.go`
+- Improved error handling and user feedback for quick operations
+
 ## [0.0.4] - 2025-09-11
 
 ## Added

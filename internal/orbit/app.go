@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"k8s.io/client-go/tools/clientcmd"
@@ -283,17 +284,62 @@ func (app *OrbitApp) detectAvailableProviders() []providers.Provider {
 }
 
 func (app *OrbitApp) discoverClusters(availableProviders []providers.Provider) []providers.Cluster {
+	return app.discoverClustersParallel(availableProviders)
+}
+
+// discoverClustersParallel discovers clusters from all providers in parallel for faster execution
+func (app *OrbitApp) discoverClustersParallel(availableProviders []providers.Provider) []providers.Cluster {
+	var wg sync.WaitGroup
+	var mu sync.Mutex
 	var allClusters []providers.Cluster
 
+	// Channel to collect results from each provider
+	type providerResult struct {
+		provider string
+		clusters []providers.Cluster
+		err      error
+	}
+
+	results := make(chan providerResult, len(availableProviders))
+
+	// Launch goroutines for each provider
 	for _, provider := range availableProviders {
-		clusters, err := provider.ListClusters()
-		if err != nil {
-			log.Printf("Warning: Failed to list clusters from %s: %v", provider.Name(), err)
+		wg.Add(1)
+		go func(p providers.Provider) {
+			defer wg.Done()
+
+			app.debugLog("🔍 Starting cluster discovery for %s...\n", p.Name())
+			clusters, err := p.ListClusters()
+
+			results <- providerResult{
+				provider: p.Name(),
+				clusters: clusters,
+				err:      err,
+			}
+		}(provider)
+	}
+
+	// Close results channel when all goroutines complete
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	// Collect results
+	for result := range results {
+		if result.err != nil {
+			log.Printf("Warning: Failed to list clusters from %s: %v", result.provider, result.err)
 			continue
 		}
 
-		allClusters = append(allClusters, clusters...)
+		app.debugLog("✅ Completed cluster discovery for %s: found %d clusters\n", result.provider, len(result.clusters))
+
+		mu.Lock()
+		allClusters = append(allClusters, result.clusters...)
+		mu.Unlock()
 	}
+
+	app.debugLog("🔍 Total clusters discovered: %d\n", len(allClusters))
 
 	// Check for existing clusters in kubeconfig and mark them
 	app.markExistingClusters(allClusters)
@@ -440,10 +486,23 @@ func (app *OrbitApp) switchContext(cluster providers.Cluster) error {
 	var contextName string
 
 	if cluster.Provider == "AWS EKS" {
-		// For AWS EKS, use the existing context name or cluster name
+		// For AWS EKS, prioritize the existing context name (which should be the ARN)
 		contextName = cluster.ExistingContext
 		if contextName == "" {
-			contextName = cluster.Name
+			// If no existing context, try to find it by cluster name
+			existingClusters, err := providers.GetExistingClusters(app.kubeconfigPath)
+			if err == nil {
+				for _, existing := range existingClusters {
+					if existing.ClusterName == cluster.Name {
+						contextName = existing.ContextName
+						break
+					}
+				}
+			}
+			// Last resort fallback
+			if contextName == "" {
+				contextName = cluster.Name
+			}
 		}
 	} else if cluster.Provider == "Google GKE" {
 		// For GKE, use the generated context name
@@ -469,6 +528,8 @@ func (app *OrbitApp) switchContext(cluster providers.Cluster) error {
 	// Clean the context name by removing UI indicators like "(current)"
 	cleanContextName := strings.TrimSuffix(contextName, " (current)")
 	cleanContextName = strings.TrimSpace(cleanContextName)
+
+	app.debugLog("🔍 Attempting to switch to context: %s\n", cleanContextName)
 
 	// Use kubectl to set the current context for all providers
 	// #nosec G204
@@ -1094,6 +1155,270 @@ func (app *OrbitApp) deleteClustersFromKubeconfig(clustersToRemove []providers.C
 	fmt.Printf("   You can restore from this backup if needed\n")
 
 	return nil
+}
+
+// QuickClusterOperation represents a quick cluster operation
+type QuickClusterOperation struct {
+	Provider    string
+	Action      string // "add" or "switch"
+	ClusterName string
+}
+
+// QuickAddCluster adds a specific cluster to kubeconfig without UI interaction
+func (app *OrbitApp) QuickAddCluster(provider, clusterName string) error {
+	fmt.Printf("🚀 Quick adding cluster %s from %s...\n", clusterName, provider)
+
+	// Detect available providers
+	availableProviders := app.detectAvailableProviders()
+	if len(availableProviders) == 0 {
+		return fmt.Errorf("no cloud credentials detected")
+	}
+
+	// Find the specific provider
+	var targetProvider providers.Provider
+	for _, p := range availableProviders {
+		if p.Name() == provider {
+			targetProvider = p
+			break
+		}
+	}
+
+	if targetProvider == nil {
+		return fmt.Errorf("provider %s not available or not authenticated", provider)
+	}
+
+	// Discover clusters from the specific provider
+	clusters, err := targetProvider.ListClusters()
+	if err != nil {
+		return fmt.Errorf("failed to list clusters from %s: %w", provider, err)
+	}
+
+	// Find the specific cluster
+	var targetCluster *providers.Cluster
+	for _, cluster := range clusters {
+		if cluster.Name == clusterName {
+			targetCluster = &cluster
+			break
+		}
+	}
+
+	if targetCluster == nil {
+		return fmt.Errorf("cluster %s not found in %s", clusterName, provider)
+	}
+
+	// Check for potential conflicts with other providers
+	app.debugLog("🔍 Checking for cluster name conflicts across providers...\n")
+	conflictClusters := app.findClusterNameConflicts(clusterName, provider)
+	if len(conflictClusters) > 0 {
+		fmt.Printf("⚠️  Warning: Found %d other cluster(s) with the same name '%s':\n", len(conflictClusters), clusterName)
+		for _, conflict := range conflictClusters {
+			fmt.Printf("   - %s in %s (region: %s)\n", conflict.Name, conflict.Provider, conflict.Region)
+		}
+		fmt.Printf("   This operation will target the %s cluster specifically.\n\n", provider)
+	}
+
+	// Check if cluster already exists in kubeconfig
+	existingClusters, err := providers.GetExistingClusters(app.kubeconfigPath)
+	if err != nil {
+		log.Printf("Warning: Failed to check existing clusters: %v", err)
+	} else {
+		for _, existing := range existingClusters {
+			// For AWS EKS, the cluster name in kubeconfig is the ARN, so we need to extract the cluster name
+			var matches bool
+			if provider == "AWS EKS" {
+				// Extract cluster name from ARN: arn:aws:eks:region:account:cluster/name
+				if strings.HasPrefix(existing.ClusterName, "arn:aws:eks:") {
+					parts := strings.Split(existing.ClusterName, "/")
+					if len(parts) >= 2 {
+						arnClusterName := parts[len(parts)-1]
+						matches = arnClusterName == clusterName
+					}
+				}
+			} else {
+				// For other providers, direct name comparison
+				matches = existing.ClusterName == clusterName
+			}
+
+			if matches {
+				fmt.Printf("ℹ️  Cluster %s already exists in kubeconfig as context: %s\n", clusterName, existing.ContextName)
+				return nil
+			}
+		}
+	}
+
+	// Add cluster to kubeconfig
+	if err := app.addClusterToKubeconfig(*targetCluster); err != nil {
+		return fmt.Errorf("failed to add cluster %s: %w", clusterName, err)
+	}
+
+	fmt.Printf("✅ Successfully added cluster %s from %s to kubeconfig\n", clusterName, provider)
+	return nil
+}
+
+// QuickSwitchCluster switches to a specific cluster context
+func (app *OrbitApp) QuickSwitchCluster(provider, clusterName string) error {
+	fmt.Printf("🔄 Quick switching to cluster %s from %s...\n", clusterName, provider)
+
+	// Detect available providers
+	availableProviders := app.detectAvailableProviders()
+	if len(availableProviders) == 0 {
+		return fmt.Errorf("no cloud credentials detected")
+	}
+
+	// Find the specific provider
+	var targetProvider providers.Provider
+	for _, p := range availableProviders {
+		if p.Name() == provider {
+			targetProvider = p
+			break
+		}
+	}
+
+	if targetProvider == nil {
+		return fmt.Errorf("provider %s not available or not authenticated", provider)
+	}
+
+	// Discover clusters from the specific provider
+	clusters, err := targetProvider.ListClusters()
+	if err != nil {
+		return fmt.Errorf("failed to list clusters from %s: %w", provider, err)
+	}
+
+	// Find the specific cluster
+	var targetCluster *providers.Cluster
+	for _, cluster := range clusters {
+		if cluster.Name == clusterName {
+			targetCluster = &cluster
+			break
+		}
+	}
+
+	if targetCluster == nil {
+		return fmt.Errorf("cluster %s not found in %s", clusterName, provider)
+	}
+
+	// Check for potential conflicts with other providers
+	app.debugLog("🔍 Checking for cluster name conflicts across providers...\n")
+	conflictClusters := app.findClusterNameConflicts(clusterName, provider)
+	if len(conflictClusters) > 0 {
+		fmt.Printf("⚠️  Warning: Found %d other cluster(s) with the same name '%s':\n", len(conflictClusters), clusterName)
+		for _, conflict := range conflictClusters {
+			fmt.Printf("   - %s in %s (region: %s)\n", conflict.Name, conflict.Provider, conflict.Region)
+		}
+		fmt.Printf("   This operation will target the %s cluster specifically.\n\n", provider)
+	}
+
+	// Check if cluster already exists in kubeconfig
+	existingClusters, err := providers.GetExistingClusters(app.kubeconfigPath)
+	if err != nil {
+		log.Printf("Warning: Failed to check existing clusters: %v", err)
+	} else {
+		for _, existing := range existingClusters {
+			// For AWS EKS, the cluster name in kubeconfig is the ARN, so we need to extract the cluster name
+			var matches bool
+			if provider == "AWS EKS" {
+				// Extract cluster name from ARN: arn:aws:eks:region:account:cluster/name
+				if strings.HasPrefix(existing.ClusterName, "arn:aws:eks:") {
+					parts := strings.Split(existing.ClusterName, "/")
+					if len(parts) >= 2 {
+						arnClusterName := parts[len(parts)-1]
+						matches = arnClusterName == clusterName
+					}
+				}
+			} else {
+				// For other providers, direct name comparison
+				matches = existing.ClusterName == clusterName
+			}
+
+			if matches {
+				fmt.Printf("ℹ️  Cluster %s already exists in kubeconfig as context: %s\n", clusterName, existing.ContextName)
+				// Update the target cluster with existing context info for switching
+				targetCluster.ExistingContext = existing.ContextName
+				targetCluster.ExistsInKubeconfig = true
+				app.debugLog("🔍 Set ExistingContext to: %s\n", existing.ContextName)
+				break
+			}
+		}
+	}
+
+	// Add cluster to kubeconfig if it doesn't exist
+	if !targetCluster.ExistsInKubeconfig {
+		fmt.Printf("➕ Adding cluster %s to kubeconfig...\n", clusterName)
+		if err := app.addClusterToKubeconfig(*targetCluster); err != nil {
+			return fmt.Errorf("failed to add cluster %s: %w", clusterName, err)
+		}
+		fmt.Printf("✅ Successfully added cluster %s from %s to kubeconfig\n", clusterName, provider)
+
+		// After adding, get the actual context name that was created
+		existingClusters, err := providers.GetExistingClusters(app.kubeconfigPath)
+		if err != nil {
+			log.Printf("Warning: Failed to get updated cluster list: %v", err)
+		} else {
+			for _, existing := range existingClusters {
+				// For AWS EKS, the cluster name in kubeconfig is the ARN, so we need to extract the cluster name
+				var matches bool
+				if provider == "AWS EKS" {
+					// Extract cluster name from ARN: arn:aws:eks:region:account:cluster/name
+					if strings.HasPrefix(existing.ClusterName, "arn:aws:eks:") {
+						parts := strings.Split(existing.ClusterName, "/")
+						if len(parts) >= 2 {
+							arnClusterName := parts[len(parts)-1]
+							matches = arnClusterName == clusterName
+						}
+					}
+				} else {
+					// For other providers, direct name comparison
+					matches = existing.ClusterName == clusterName
+				}
+
+				if matches {
+					targetCluster.ExistingContext = existing.ContextName
+					targetCluster.ExistsInKubeconfig = true
+					app.debugLog("🔍 After adding, set ExistingContext to: %s\n", existing.ContextName)
+					break
+				}
+			}
+		}
+	}
+
+	// Switch to the cluster context
+	if err := app.switchContext(*targetCluster); err != nil {
+		return fmt.Errorf("failed to switch to cluster %s: %w", clusterName, err)
+	}
+
+	fmt.Printf("✅ Successfully switched to cluster %s from %s\n", clusterName, provider)
+	return nil
+}
+
+// findClusterNameConflicts discovers clusters with the same name across all providers
+func (app *OrbitApp) findClusterNameConflicts(clusterName, excludeProvider string) []providers.Cluster {
+	var conflicts []providers.Cluster
+
+	// Get all available providers
+	availableProviders := app.detectAvailableProviders()
+
+	for _, provider := range availableProviders {
+		// Skip the provider we're already targeting
+		if provider.Name() == excludeProvider {
+			continue
+		}
+
+		// Discover clusters from this provider
+		clusters, err := provider.ListClusters()
+		if err != nil {
+			app.debugLog("Warning: Failed to check %s for conflicts: %v\n", provider.Name(), err)
+			continue
+		}
+
+		// Look for clusters with the same name
+		for _, cluster := range clusters {
+			if cluster.Name == clusterName {
+				conflicts = append(conflicts, cluster)
+			}
+		}
+	}
+
+	return conflicts
 }
 
 // checkVersion checks for the latest version and returns the update message
