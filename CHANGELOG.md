@@ -12,10 +12,10 @@ All changes to Orbit will be documented here!
   - Reduced discovery time from sequential to parallel execution
   - Improved debug logging to track parallel discovery progress
 - **Quick CLI Operations**: New command-line flags for rapid cluster operations without interactive UI
-  - `--aws-add cluster-name`: Quick add AWS EKS cluster to kubeconfig
-  - `--aws-switch cluster-name`: Quick switch to AWS EKS cluster context
-  - `--gcp-add cluster-name`: Quick add Google GKE cluster to kubeconfig
-  - `--gcp-switch cluster-name`: Quick switch to Google GKE cluster context
+  - `--eks-add cluster-name`: Quick add AWS EKS cluster to kubeconfig
+  - `--eks-switch cluster-name`: Quick switch to AWS EKS cluster context
+  - `--gke-add cluster-name`: Quick add Google GKE cluster to kubeconfig
+  - `--gke-switch cluster-name`: Quick switch to Google GKE cluster context
   - `--aks-add cluster-name`: Quick add Azure AKS cluster to kubeconfig
   - `--aks-switch cluster-name`: Quick switch to Azure AKS cluster context
 - **Enhanced Performance**: Optimized cluster discovery and operations for better user experience

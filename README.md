@@ -258,13 +258,13 @@ Each cluster shows:
 Orbit now supports quick cluster operations that bypass the interactive UI for faster workflows:
 
 **Quick Add Operations:**
-- `orbit --aws-add cluster-name` - Add AWS EKS cluster to kubeconfig
-- `orbit --gcp-add cluster-name` - Add Google GKE cluster to kubeconfig  
+- `orbit --eks-add cluster-name` - Add AWS EKS cluster to kubeconfig
+- `orbit --gke-add cluster-name` - Add Google GKE cluster to kubeconfig  
 - `orbit --aks-add cluster-name` - Add Azure AKS cluster to kubeconfig
 
 **Quick Switch Operations:**
-- `orbit --aws-switch cluster-name` - Switch to AWS EKS cluster context
-- `orbit --gcp-switch cluster-name` - Switch to Google GKE cluster context
+- `orbit --eks-switch cluster-name` - Switch to AWS EKS cluster context
+- `orbit --gke-switch cluster-name` - Switch to Google GKE cluster context
 - `orbit --aks-switch cluster-name` - Switch to Azure AKS cluster context
 
 These operations automatically:

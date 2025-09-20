@@ -28,7 +28,7 @@ type OrbitApp struct {
 	awsRegion          string              // Override default region for AWS EKS clusters
 }
 
-func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceManager bool, awsRegion string, version string) *OrbitApp {
+func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceManager bool, awsRegion string, version string, awsAddCluster string, awsSwitchCluster string, gcpAddCluster string, gcpSwitchCluster string, azureAddCluster string, azureSwitchCluster string) *OrbitApp {
 	// Check version first to get update message
 	tempApp := &OrbitApp{}
 	updateMsg := tempApp.checkVersion(version)
@@ -46,6 +46,21 @@ func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceMa
 		// Use mock provider for testing
 		app.providers = []providers.Provider{
 			providers.NewMockProvider(),
+		}
+	} else if awsAddCluster != "" || awsSwitchCluster != "" {
+		// Use AWS provider for testing
+		app.providers = []providers.Provider{
+			providers.NewAWSProvider(app.awsRegion),
+		}
+	} else if gcpAddCluster != "" || gcpSwitchCluster != "" {
+		// Use GCP provider for testing
+		app.providers = []providers.Provider{
+			providers.NewGCPProvider(app.useResourceManager),
+		}
+	} else if azureAddCluster != "" || azureSwitchCluster != "" {
+		// Use Azure provider for testing
+		app.providers = []providers.Provider{
+			providers.NewAzureProvider(),
 		}
 	} else {
 		// Use real cloud providers
@@ -1171,7 +1186,7 @@ func (app *OrbitApp) QuickAddCluster(provider, clusterName string) error {
 	// Detect available providers
 	availableProviders := app.detectAvailableProviders()
 	if len(availableProviders) == 0 {
-		return fmt.Errorf("no cloud credentials detected")
+		return fmt.Errorf("⛔️  No cloud credentials detected")
 	}
 
 	// Find the specific provider
@@ -1184,13 +1199,13 @@ func (app *OrbitApp) QuickAddCluster(provider, clusterName string) error {
 	}
 
 	if targetProvider == nil {
-		return fmt.Errorf("provider %s not available or not authenticated", provider)
+		return fmt.Errorf("⛔️  Provider %s not available or not authenticated", provider)
 	}
 
 	// Discover clusters from the specific provider
 	clusters, err := targetProvider.ListClusters()
 	if err != nil {
-		return fmt.Errorf("failed to list clusters from %s: %w", provider, err)
+		return fmt.Errorf("⛔️  Failed to list clusters from %s: %w", provider, err)
 	}
 
 	// Find the specific cluster
@@ -1203,7 +1218,7 @@ func (app *OrbitApp) QuickAddCluster(provider, clusterName string) error {
 	}
 
 	if targetCluster == nil {
-		return fmt.Errorf("cluster %s not found in %s", clusterName, provider)
+		return fmt.Errorf("⛔️  Cluster %s not found in %s", clusterName, provider)
 	}
 
 	// Check for potential conflicts with other providers
@@ -1294,7 +1309,7 @@ func (app *OrbitApp) QuickSwitchCluster(provider, clusterName string) error {
 	}
 
 	if targetCluster == nil {
-		return fmt.Errorf("cluster %s not found in %s", clusterName, provider)
+		return fmt.Errorf("⚠️ Cluster %s not found in %s", clusterName, provider)
 	}
 
 	// Check for potential conflicts with other providers

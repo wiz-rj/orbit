@@ -57,7 +57,9 @@ Quick Operations (bypass interactive UI):
   orbit --gcp-switch my-cluster  # Quick switch to Google GKE cluster context
   orbit --aks-add my-cluster     # Quick add Azure AKS cluster to kubeconfig
   orbit --aks-switch my-cluster  # Quick switch to Azure AKS cluster context`,
-	RunE: runOrbit,
+	RunE:          runOrbit,
+	SilenceUsage:  true, // Don't show usage on error
+	SilenceErrors: true, // Don't show errors (we handle them in main)
 }
 
 func Execute() error {
@@ -74,7 +76,7 @@ func runOrbit(cmd *cobra.Command, args []string) error {
 		kubeconfigPath = filepath.Join(homeDir, ".kube", "config")
 	}
 
-	app := orbit.NewOrbitApp(mockMode, kubeconfigPath, debug, useResourceManager, awsRegion, version)
+	app := orbit.NewOrbitApp(mockMode, kubeconfigPath, debug, useResourceManager, awsRegion, version, awsAddCluster, awsSwitchCluster, gcpAddCluster, gcpSwitchCluster, azureAddCluster, azureSwitchCluster)
 
 	// Handle quick operations first
 	if awsAddCluster != "" {
@@ -108,10 +110,10 @@ func init() {
 	rootCmd.Flags().StringVarP(&awsRegion, "aws-region", "a", "", "Override default region for AWS EKS clusters")
 
 	// Quick operation flags
-	rootCmd.Flags().StringVar(&awsAddCluster, "aws-add", "", "Quick add AWS EKS cluster to kubeconfig (e.g., --aws-add my-cluster)")
-	rootCmd.Flags().StringVar(&awsSwitchCluster, "aws-switch", "", "Quick switch to AWS EKS cluster context (e.g., --aws-switch my-cluster)")
-	rootCmd.Flags().StringVar(&gcpAddCluster, "gcp-add", "", "Quick add Google GKE cluster to kubeconfig (e.g., --gcp-add my-cluster)")
-	rootCmd.Flags().StringVar(&gcpSwitchCluster, "gcp-switch", "", "Quick switch to Google GKE cluster context (e.g., --gcp-switch my-cluster)")
+	rootCmd.Flags().StringVar(&awsAddCluster, "eks-add", "", "Quick add AWS EKS cluster to kubeconfig (e.g., --eks-add my-cluster)")
+	rootCmd.Flags().StringVar(&awsSwitchCluster, "eks-switch", "", "Quick switch to AWS EKS cluster context (e.g., --eks-switch my-cluster)")
+	rootCmd.Flags().StringVar(&gcpAddCluster, "gke-add", "", "Quick add Google GKE cluster to kubeconfig (e.g., --gke-add my-cluster)")
+	rootCmd.Flags().StringVar(&gcpSwitchCluster, "gke-switch", "", "Quick switch to Google GKE cluster context (e.g., --gke-switch my-cluster)")
 	rootCmd.Flags().StringVar(&azureAddCluster, "aks-add", "", "Quick add Azure AKS cluster to kubeconfig (e.g., --aks-add my-cluster)")
 	rootCmd.Flags().StringVar(&azureSwitchCluster, "aks-switch", "", "Quick switch to Azure AKS cluster context (e.g., --aks-switch my-cluster)")
 
