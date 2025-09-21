@@ -18,6 +18,7 @@ Think of it as managing all your floating clusters in the cloud :)
 
 - **🔍 Multi-Cloud Discovery**: Automatically finds clusters across AWS EKS, Google GKE, and Azure AKS
 - **🔐 Smart Credential Detection**: Uses your existing cloud credentials (no extra setup needed!)
+- **📝 Changes Summary**: Similar to Terraform, Orbit will display the changes you wish to make before you make them.
 - **🔗 Kubeconfig Integration**: Seamlessly adds selected clusters to your local kubeconfig via CSP CLI tools
 - **🔒 Smart Matching**: Recognizes clusters you've already added and won't duplicate them
 - **🎮 Context Management**: Optionally switch to your selected cluster automatically
@@ -250,6 +251,8 @@ Each cluster shows:
 - **Status** (running, stopped, error, etc.)
 - **Resource ID** (compact format for Azure, O will display full)
 - **Kubeconfig status** (new, existing, current context)
+
+### Planned Changes
 
 ## Advanced Features
 
