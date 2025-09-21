@@ -254,6 +254,68 @@ Each cluster shows:
 
 ### Planned Changes
 
+Orbit displays Terraform style outputs in order to provide clarity over changes on cluster and allows user to confirm or deny changes with 'y/N'.
+
+#### Changes Made
+
+```bash
+📋 Kubeconfig Summary:
+   🗑️  1 initially selected clusters will be removed (deselected)
+   ℹ️  1 external clusters will be preserved (not managed by Orbit):
+      ℹ️  arn:aws:eks:mars-north-1:***REMOVED***:cluster/RJ-Cluster
+   📍 9 clusters were initially pre-selected
+         AWS EKS:
+           production-eks-cluster
+           staging-eks-cluster
+           dev-eks-cluster
+           test-eks-cluster
+         Google GKE:
+           production-gke-cluster
+           staging-gke-cluster
+           dev-gke-cluster
+         Azure AKS:
+           production-aks-cluster
+           staging-aks-cluster
+
+
+📋 Changes to Kubeconfig:
+   This plan will make the following changes to your kubeconfig:
+   🗑️  1 clusters will be removed:
+      - staging-eks-cluster
+
+Do you want to apply this plan? (y/N): 
+```
+
+#### No Changes Made
+
+```bash
+📋 Kubeconfig Summary:
+   ℹ️  1 external clusters will be preserved (not managed by Orbit):
+      ℹ️  arn:aws:eks:mars-north-1:000000000000:cluster/RJ-Cluster
+   📍 9 clusters were initially pre-selected
+         AWS EKS:
+           production-eks-cluster
+           staging-eks-cluster
+           dev-eks-cluster
+           test-eks-cluster
+         Google GKE:
+           production-gke-cluster
+           staging-gke-cluster
+           dev-gke-cluster
+         Azure AKS:
+           production-aks-cluster
+           staging-aks-cluster
+
+
+📋 Changes to Kubeconfig:
+   This plan will make the following changes to your kubeconfig:
+   ✨ No changes needed
+
+ℹ️  No current context was explicitly set. Your kubectl context remains unchanged.
+
+🪐 Done! Your clusters have been processed.
+```
+
 ## Advanced Features
 
 ### Quick Operations

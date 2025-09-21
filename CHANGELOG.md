@@ -25,6 +25,12 @@ All changes to Orbit will be documented here!
 - **Discovery Process**: Cluster discovery now uses goroutines for parallel execution across providers
 - **Command Structure**: New quick operation flags
 - **UI Scaling**: Fixed stupid scaling issue with the UI when enabling details pane (thanks Cursor)
+- **User Summary**: Improved output of operations and action summaries as well as better formatting
+- **Improved Context Switching**: Added improved cluster context switching with use of 'C' key
+
+### Bug Squashing
+- **Buggy Case Handling**: Fixed cases where the context detection, handling and updating would not reflect correctly in UI
+- **Buggy Logging**: Fixed ambiguous error messages/logging where summaries would not accurately report to user
 
 ### Technical Details
 - Implemented `discoverClustersParallel()` method with sync.WaitGroup and channels (speeeeeeeed)
