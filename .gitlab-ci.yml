@@ -6,7 +6,7 @@ stages:
 
 go_vuln_scan:
   stage: scan
-  image: golang:1.24.5
+  image: golang:1.24.6
   script:
     - go mod download
     - go install golang.org/x/vuln/cmd/govulncheck@latest
