@@ -262,7 +262,7 @@ Orbit displays Terraform style outputs in order to provide clarity over changes 
 📋 Kubeconfig Summary:
    🗑️  1 initially selected clusters will be removed (deselected)
    ℹ️  1 external clusters will be preserved (not managed by Orbit):
-      ℹ️  arn:aws:eks:mars-north-1:***REMOVED***:cluster/RJ-Cluster
+      ℹ️  arn:aws:eks:mars-north-1:000000000000:cluster/RJ-Cluster
    📍 9 clusters were initially pre-selected
          AWS EKS:
            production-eks-cluster
