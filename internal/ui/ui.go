@@ -112,14 +112,14 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) (*ClusterSelecti
 		items[i] = clusterItem{cluster: cluster, selected: selected, isUnlocked: unlocked}
 	}
 
-	// Create a custom delegate for wider descriptions
+	// Create a custom delegate for wider descriptions and multi-line support
 	delegate := list.NewDefaultDelegate()
 	delegate.Styles.SelectedTitle = delegate.Styles.SelectedTitle.Copy().Foreground(lipgloss.Color("170"))
 	delegate.Styles.SelectedDesc = delegate.Styles.SelectedDesc.Copy().Foreground(lipgloss.Color("240"))
 
-	// Try to increase the width limit for descriptions
-	delegate.Styles.SelectedDesc = delegate.Styles.SelectedDesc.Copy().Width(200) // Force wider description
-	delegate.Styles.NormalDesc = delegate.Styles.NormalDesc.Copy().Width(200)     // Force wider description
+	// Use absolutely fixed width to prevent any shifting
+	delegate.Styles.SelectedDesc = delegate.Styles.SelectedDesc.Copy().Width(120).MaxWidth(120)
+	delegate.Styles.NormalDesc = delegate.Styles.NormalDesc.Copy().Width(120).MaxWidth(120)
 
 	// Create the list with custom delegate
 	l := list.New(items, delegate, 0, 0)
@@ -129,6 +129,7 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) (*ClusterSelecti
 	l.SetFilteringEnabled(true)
 	l.SetShowTitle(true)
 	// Set default size, will be updated by updateListSize when window dimensions are known
+	// Use a stable default size that matches the delegate width
 	l.SetSize(120, 20)
 
 	ui.list = l
@@ -321,12 +322,17 @@ func (ui *OrbitUI) updateListWithPersistentSelections() {
 	ui.list.SetItems(items)
 	ui.list.Title = fmt.Sprintf("Select %s Clusters", ui.tabs[ui.tabIndex])
 
-	// Update selected cluster for details if details are shown and list has items
-	if ui.showDetails && len(items) > 0 {
-		selectedIndex := ui.list.Index()
-		if selectedIndex < len(items) {
-			item := items[selectedIndex].(clusterItem)
-			ui.selectedCluster = &item.cluster
+	// Update selected cluster for details if details are shown
+	if ui.showDetails {
+		if len(items) > 0 {
+			selectedIndex := ui.list.Index()
+			if selectedIndex < len(items) {
+				item := items[selectedIndex].(clusterItem)
+				ui.selectedCluster = &item.cluster
+			}
+		} else {
+			// Clear selected cluster if no items in the current tab
+			ui.selectedCluster = nil
 		}
 	}
 }
@@ -350,18 +356,21 @@ func (ui *OrbitUI) updateListSize() {
 		return // No dimensions available yet
 	}
 
-	// Calculate responsive dimensions
-	// Use much more of the available width for the list
-	var listWidth int
-	if ui.showDetails {
-		// When details are shown, leave space for details pane
-		listWidth = ui.windowWidth - 120 // Leave space for details pane + padding
-	} else {
-		// When details are not shown, use almost all of the width
-		listWidth = ui.windowWidth - 2 // Just leave minimal padding
+	// Use a completely fixed width that never changes regardless of details pane state
+	// This prevents any shifting by keeping the list width constant
+	listWidth := ui.windowWidth - 2 // Always use full width minus minimal padding
+
+	// Only adjust for very small screens
+	if ui.windowWidth < 160 {
+		listWidth = ui.windowWidth - 2
 	}
 
 	listHeight := ui.windowHeight - 12 // Leave space for title, tabs, help section (2 lines), and spacer
+	// Account for multi-line descriptions (each item now takes 2 lines)
+	// Reduce the number of visible items to accommodate the extra line per item
+	if listHeight > 10 {
+		listHeight = listHeight - 5 // Leave more space for multi-line descriptions
+	}
 
 	// Ensure minimum sizes
 	if listWidth < 80 {
@@ -371,7 +380,7 @@ func (ui *OrbitUI) updateListSize() {
 		listHeight = 5
 	}
 
-	// Update list size
+	// Update list size with fixed dimensions that never change
 	ui.list.SetSize(listWidth, listHeight)
 }
 
@@ -428,6 +437,9 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					ui.selectedCluster = &item.cluster
 				}
 			}
+			// Force a complete re-render without any list resizing
+			// This prevents any shifting by maintaining the exact same list dimensions
+			return ui, nil
 		case "u":
 			// Unlock/lock cluster
 			if len(ui.list.Items()) > 0 {
@@ -462,11 +474,16 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Update list with filtered clusters
 			ui.updateListWithPersistentSelections()
 			// Update selected cluster for details if details are shown
-			if ui.showDetails && len(ui.list.Items()) > 0 {
-				selectedIndex := ui.list.Index()
-				if selectedIndex < len(ui.list.Items()) {
-					item := ui.list.Items()[selectedIndex].(clusterItem)
-					ui.selectedCluster = &item.cluster
+			if ui.showDetails {
+				if len(ui.list.Items()) > 0 {
+					selectedIndex := ui.list.Index()
+					if selectedIndex < len(ui.list.Items()) {
+						item := ui.list.Items()[selectedIndex].(clusterItem)
+						ui.selectedCluster = &item.cluster
+					}
+				} else {
+					// Clear selected cluster if no items in the new tab
+					ui.selectedCluster = nil
 				}
 			}
 		case "right":
@@ -475,11 +492,16 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Update list with filtered clusters
 			ui.updateListWithPersistentSelections()
 			// Update selected cluster for details if details are shown
-			if ui.showDetails && len(ui.list.Items()) > 0 {
-				selectedIndex := ui.list.Index()
-				if selectedIndex < len(ui.list.Items()) {
-					item := ui.list.Items()[selectedIndex].(clusterItem)
-					ui.selectedCluster = &item.cluster
+			if ui.showDetails {
+				if len(ui.list.Items()) > 0 {
+					selectedIndex := ui.list.Index()
+					if selectedIndex < len(ui.list.Items()) {
+						item := ui.list.Items()[selectedIndex].(clusterItem)
+						ui.selectedCluster = &item.cluster
+					}
+				} else {
+					// Clear selected cluster if no items in the new tab
+					ui.selectedCluster = nil
 				}
 			}
 		case "enter":
@@ -581,11 +603,16 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	ui.list, cmd = ui.list.Update(msg)
 
 	// Update selected cluster for details when navigating
-	if ui.showDetails && len(ui.list.Items()) > 0 {
-		selectedIndex := ui.list.Index()
-		if selectedIndex < len(ui.list.Items()) {
-			item := ui.list.Items()[selectedIndex].(clusterItem)
-			ui.selectedCluster = &item.cluster
+	if ui.showDetails {
+		if len(ui.list.Items()) > 0 {
+			selectedIndex := ui.list.Index()
+			if selectedIndex < len(ui.list.Items()) {
+				item := ui.list.Items()[selectedIndex].(clusterItem)
+				ui.selectedCluster = &item.cluster
+			}
+		} else {
+			// Clear selected cluster if no items available
+			ui.selectedCluster = nil
 		}
 	}
 
@@ -649,47 +676,30 @@ func (ui OrbitUI) View() string {
 	)
 
 	if ui.showDetails && ui.selectedCluster != nil {
-		// Calculate responsive sizes for details pane
-		detailsPaneWidth := 100                                   // Increased default width for longer IDs
-		mainContentWidth := ui.windowWidth - detailsPaneWidth - 6 // Account for padding and gap
-
-		// Adjust for small screens
-		if ui.windowWidth > 0 && ui.windowWidth < 160 {
-			// On very small screens, reduce details pane width
-			detailsPaneWidth = ui.windowWidth / 3
-			if detailsPaneWidth < 50 {
-				detailsPaneWidth = 50
-			}
-			mainContentWidth = ui.windowWidth - detailsPaneWidth - 6
-		}
-
-		// Ensure minimum sizes
-		if mainContentWidth < 60 {
-			mainContentWidth = 60
+		// Create details pane with fixed width
+		detailsPaneWidth := 120
+		if ui.windowWidth < 160 {
+			detailsPaneWidth = 80
 		}
 
 		// Create details pane with proper styling
 		detailsPane := ui.renderDetailsPane()
 
-		// Create a bordered details pane with responsive width
+		// Create a bordered details pane with fixed width
 		borderedDetails := lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(lipgloss.Color("240")).
 			Padding(1, 2).
 			Width(detailsPaneWidth).
+			MaxWidth(detailsPaneWidth).
 			Render(detailsPane)
 
-		// Create a container for the main content that maintains its position
-		mainContainer := lipgloss.NewStyle().
-			Padding(0, 1).
-			Width(mainContentWidth).
-			Render(mainContent)
-
-		// Create the main content area with details
+		// Create the main content area with details using absolute positioning
+		// The list maintains its full width, and details pane is positioned to the right
 		mainWithDetails := lipgloss.JoinHorizontal(
 			lipgloss.Top,
-			mainContainer,
-			"  ", // Small gap between panes
+			mainContent, // Keep the original mainContent unchanged
+			"  ",        // Small gap between panes
 			borderedDetails,
 		)
 
@@ -850,7 +860,7 @@ func (ui *OrbitUI) renderTabs() string {
 
 func (ui *OrbitUI) renderDetailsPane() string {
 	if ui.selectedCluster == nil {
-		return "No cluster selected"
+		return "No cluster selected\n\nSwitch to a tab with clusters\nor select a cluster to view details"
 	}
 
 	cluster := *ui.selectedCluster
@@ -879,7 +889,7 @@ func (ui *OrbitUI) renderDetailsPane() string {
 
 		// Split by common delimiters to break at logical points
 		parts := strings.FieldsFunc(text, func(r rune) bool {
-			return r == '/' || r == ':' || r == '-' || r == '_'
+			return r == '/' || r == ':' || r == '-' || r == '_' || r == ' '
 		})
 
 		for i, part := range parts {
@@ -888,7 +898,7 @@ func (ui *OrbitUI) renderDetailsPane() string {
 				// Find the delimiter that was used
 				delimiter := ""
 				for _, char := range text {
-					if char == '/' || char == ':' || char == '-' || char == '_' {
+					if char == '/' || char == ':' || char == '-' || char == '_' || char == ' ' {
 						delimiter = string(char)
 						break
 					}
@@ -926,6 +936,38 @@ func (ui *OrbitUI) renderDetailsPane() string {
 		lipgloss.NewStyle().Bold(true).Render("Created:") + " " + lipgloss.NewStyle().Foreground(color).Render(cluster.CreatedAt.Format("2006-01-02")),
 	}
 
+	// Add subscription/project information based on provider
+	var subscriptionInfo []string
+	switch cluster.Provider {
+	case "AWS EKS":
+		// For AWS, show the account ID from the ARN
+		if strings.HasPrefix(cluster.ResourceID, "arn:aws:eks:") {
+			parts := strings.Split(strings.TrimPrefix(cluster.ResourceID, "arn:aws:eks:"), ":")
+			if len(parts) >= 2 {
+				accountID := parts[1]
+				subscriptionInfo = append(subscriptionInfo, lipgloss.NewStyle().Bold(true).Render("Account:")+" "+lipgloss.NewStyle().Foreground(color).Render(accountID))
+			}
+		}
+	case "Google GKE":
+		// For GCP, show the project ID
+		if cluster.Project != "" {
+			subscriptionInfo = append(subscriptionInfo, lipgloss.NewStyle().Bold(true).Render("Project:")+" "+lipgloss.NewStyle().Foreground(color).Render(cluster.Project))
+		}
+	case "Azure AKS":
+		// For Azure, show the subscription ID from the resource ID
+		if strings.HasPrefix(cluster.ResourceID, "/subscriptions/") {
+			parts := strings.Split(strings.TrimPrefix(cluster.ResourceID, "/subscriptions/"), "/")
+			if len(parts) >= 1 {
+				subscriptionID := parts[0]
+				subscriptionInfo = append(subscriptionInfo, lipgloss.NewStyle().Bold(true).Render("Subscription:")+" "+lipgloss.NewStyle().Foreground(color).Render(subscriptionID))
+			}
+		}
+		// Also show resource group
+		if cluster.Project != "" {
+			subscriptionInfo = append(subscriptionInfo, lipgloss.NewStyle().Bold(true).Render("Resource Group:")+" "+lipgloss.NewStyle().Foreground(color).Render(cluster.Project))
+		}
+	}
+
 	// Resource ID section with full display
 	resourceHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("🔗 RESOURCE ID")
 	resourceID := lipgloss.NewStyle().Foreground(color).Render(wrapText(cluster.ResourceID, 120))
@@ -945,7 +987,7 @@ func (ui *OrbitUI) renderDetailsPane() string {
 		if cluster.IsCurrentContext {
 			kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render("🔵 CURRENT CONTEXT") // Green
 		} else {
-			kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render("✓ EXISTS AS: " + cluster.ExistingContext + " (Pre-selected)") // Yellow/Orange
+			kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render("✓ EXISTS AS: " + cluster.ExistingContext) // Yellow/Orange
 		}
 	} else {
 		kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("⚪ NOT IN KUBECONFIG") // Gray
@@ -956,6 +998,14 @@ func (ui *OrbitUI) renderDetailsPane() string {
 		header,
 		"",
 		strings.Join(basicInfo, "\n"),
+	}
+
+	// Add subscription/project information if available
+	if len(subscriptionInfo) > 0 {
+		sections = append(sections, "", strings.Join(subscriptionInfo, "\n"))
+	}
+
+	sections = append(sections,
 		"",
 		resourceHeader,
 		resourceID,
@@ -968,7 +1018,7 @@ func (ui *OrbitUI) renderDetailsPane() string {
 		"",
 		kubeconfigHeader,
 		kubeconfigStatus,
-	}
+	)
 
 	return lipgloss.JoinVertical(lipgloss.Left, sections...)
 }
@@ -1125,9 +1175,48 @@ func (i clusterItem) Description() string {
 		kubeconfigInfo = " | ⚪ New"
 	}
 
-	// Create a very compact description
-	return fmt.Sprintf("Region: %s | Version: %s | Status: %s | ID: %s%s",
-		regionColor, i.cluster.Version, i.cluster.Status, resourceID, kubeconfigInfo)
+	// Add subscription/project information to the description
+	var subscriptionInfo string
+	switch i.cluster.Provider {
+	case "AWS EKS":
+		// For AWS, show account ID
+		if strings.HasPrefix(i.cluster.ResourceID, "arn:aws:eks:") {
+			parts := strings.Split(strings.TrimPrefix(i.cluster.ResourceID, "arn:aws:eks:"), ":")
+			if len(parts) >= 2 {
+				accountID := parts[1]
+				subscriptionInfo = fmt.Sprintf(" | Account: %s", lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(accountID))
+			}
+		}
+	case "Google GKE":
+		// For GCP, show project ID
+		if i.cluster.Project != "" {
+			subscriptionInfo = fmt.Sprintf(" | Project: %s", lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.Project))
+		}
+	case "Azure AKS":
+		// For Azure, show subscription ID
+		if strings.HasPrefix(i.cluster.ResourceID, "/subscriptions/") {
+			parts := strings.Split(strings.TrimPrefix(i.cluster.ResourceID, "/subscriptions/"), "/")
+			if len(parts) >= 1 {
+				subscriptionID := parts[0]
+				subscriptionInfo = fmt.Sprintf(" | Sub: %s", lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(subscriptionID))
+			}
+		}
+	}
+
+	// Create a two-line description to prevent truncation
+	line1 := fmt.Sprintf("Region: %s | Version: %s | Status: %s | ID: %s",
+		regionColor, i.cluster.Version, i.cluster.Status, resourceID)
+	line2 := fmt.Sprintf("%s%s", subscriptionInfo, kubeconfigInfo)
+
+	// Remove leading " | " from line2 if it exists
+	line2 = strings.TrimPrefix(line2, " | ")
+
+	// If line2 is empty, just return line1
+	if line2 == "" {
+		return line1
+	}
+
+	return fmt.Sprintf("%s\n%s", line1, line2)
 }
 
 func (i clusterItem) FilterValue() string {

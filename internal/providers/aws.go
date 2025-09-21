@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -130,34 +131,73 @@ func (p *AWSProvider) ListClusters() ([]Cluster, error) {
 	ctx := context.Background()
 	var allClusters []Cluster
 
+	// Get the current region for display
+	region := p.getCurrentRegion()
+	fmt.Printf("🔍 Checking AWS EKS clusters in region: %s\n", region)
+
 	// List clusters
 	listOutput, err := p.client.ListClusters(ctx, &eks.ListClustersInput{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list EKS clusters: %w", err)
 	}
 
-	// Get details for each cluster
+	// Get details for each cluster in parallel
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+
+	// Channel to collect results from each cluster detail call
+	type clusterResult struct {
+		clusterName string
+		cluster     Cluster
+		err         error
+	}
+
+	results := make(chan clusterResult, len(listOutput.Clusters))
+
+	// Launch goroutines for each cluster detail call
 	for _, clusterName := range listOutput.Clusters {
-		describeOutput, err := p.client.DescribeCluster(ctx, &eks.DescribeClusterInput{
-			Name: aws.String(clusterName),
-		})
-		if err != nil {
-			continue // Skip clusters we can't describe
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			describeOutput, err := p.client.DescribeCluster(ctx, &eks.DescribeClusterInput{
+				Name: aws.String(name),
+			})
+			if err != nil {
+				results <- clusterResult{clusterName: name, err: err}
+				return
+			}
+
+			cluster := p.convertToCluster(describeOutput.Cluster)
+			results <- clusterResult{clusterName: name, cluster: cluster, err: nil}
+		}(clusterName)
+	}
+
+	// Close results channel when all goroutines complete
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	// Collect results
+	for result := range results {
+		if result.err != nil {
+			// Skip clusters we can't describe
+			continue
 		}
 
-		cluster := p.convertToCluster(describeOutput.Cluster)
-		allClusters = append(allClusters, cluster)
+		mu.Lock()
+		allClusters = append(allClusters, result.cluster)
+		mu.Unlock()
 	}
 
 	return allClusters, nil
 }
 
-func (p *AWSProvider) initializeClients() error {
+func (p *AWSProvider) getCurrentRegion() string {
 	// Try to get region from environment or config, default to us-east-1
 	region := p.regionOverride
 
 	if region != "" && !IsValidRegion(region) {
-		fmt.Printf("Invalid region: %s, using default region\n", region)
 		region = ""
 	}
 
@@ -170,6 +210,13 @@ func (p *AWSProvider) initializeClients() error {
 	if region == "" {
 		region = "us-east-1" // Default region
 	}
+
+	return region
+}
+
+func (p *AWSProvider) initializeClients() error {
+	// Try to get region from environment or config, default to us-east-1
+	region := p.getCurrentRegion()
 
 	cfg, err := config.LoadDefaultConfig(context.Background(),
 		config.WithRegion(region),

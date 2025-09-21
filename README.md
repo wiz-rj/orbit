@@ -197,13 +197,21 @@ Orbit will:
 ### Command Line Options
 
 ```bash
-orbit                           # Basic usage with default settings
+orbit                           # Basic usage with default settings (interactive mode)
 orbit --debug                   # Enable debug logging
 orbit -k ~/.kube/config        # Use custom kubeconfig path
 orbit -r                        # Enhanced GCP discovery (all projects)
 orbit --use-resource-manager    # Same as -r flag
 orbit --mock                    # Enable mock mode for testing
 orbit version                   # Show version information
+
+# Quick Operations (bypass interactive UI)
+orbit --aws-add my-cluster      # Quick add AWS EKS cluster to kubeconfig
+orbit --aws-switch my-cluster   # Quick switch to AWS EKS cluster context
+orbit --gcp-add my-cluster      # Quick add Google GKE cluster to kubeconfig
+orbit --gcp-switch my-cluster   # Quick switch to Google GKE cluster context
+orbit --aks-add my-cluster      # Quick add Azure AKS cluster to kubeconfig
+orbit --aks-switch my-cluster   # Quick switch to Azure AKS cluster context
 ```
 
 **GCP Discovery Modes:**
@@ -244,6 +252,29 @@ Each cluster shows:
 - **Kubeconfig status** (new, existing, current context)
 
 ## Advanced Features
+
+### Quick Operations
+
+Orbit now supports quick cluster operations that bypass the interactive UI for faster workflows:
+
+**Quick Add Operations:**
+- `orbit --eks-add cluster-name` - Add AWS EKS cluster to kubeconfig
+- `orbit --gke-add cluster-name` - Add Google GKE cluster to kubeconfig  
+- `orbit --aks-add cluster-name` - Add Azure AKS cluster to kubeconfig
+
+**Quick Switch Operations:**
+- `orbit --eks-switch cluster-name` - Switch to AWS EKS cluster context
+- `orbit --gke-switch cluster-name` - Switch to Google GKE cluster context
+- `orbit --aks-switch cluster-name` - Switch to Azure AKS cluster context
+
+These operations automatically:
+- Detect and validate cloud credentials
+- Find the specified cluster
+- Add it to kubeconfig if not already present
+- Switch to the cluster context (for switch operations)
+- Provide clear feedback on success/failure
+
+Perfect for quick cluster access!
 
 ### Smart Kubeconfig Matching
 

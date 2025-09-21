@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -143,17 +144,57 @@ func (p *AzureProvider) ListClusters() ([]Cluster, error) {
 		return nil, fmt.Errorf("no accessible Azure subscriptions found")
 	}
 
-	// For each subscription, list clusters
-	var accessibleSubscriptions int
+	fmt.Printf("🔍 Checking Azure AKS clusters across %d subscription(s): %v\n", len(subscriptions), subscriptions)
+
+	// For each subscription, list clusters in parallel
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	accessibleSubscriptions := 0
+
+	// Channel to collect results from each subscription
+	type subscriptionResult struct {
+		subscription string
+		clusters     []Cluster
+		err          error
+	}
+
+	results := make(chan subscriptionResult, len(subscriptions))
+
+	// Launch goroutines for each subscription
 	for _, subscription := range subscriptions {
-		clusters, err := p.listClustersInSubscription(ctx, subscription)
-		if err != nil {
+		wg.Add(1)
+		go func(sub string) {
+			defer wg.Done()
+			fmt.Printf("🔍 Checking subscription: %s\n", sub)
+			clusters, err := p.listClustersInSubscription(ctx, sub)
+			results <- subscriptionResult{
+				subscription: sub,
+				clusters:     clusters,
+				err:          err,
+			}
+		}(subscription)
+	}
+
+	// Close results channel when all goroutines complete
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	// Collect results
+	for result := range results {
+		if result.err != nil {
 			// Log warning but continue with other subscriptions
-			fmt.Printf("Warning: Failed to access subscription %s: %v\n", subscription, err)
+			fmt.Printf("Warning: Failed to access subscription %s: %v\n", result.subscription, result.err)
 			continue
 		}
 		accessibleSubscriptions++
-		allClusters = append(allClusters, clusters...)
+		if len(result.clusters) > 0 {
+			fmt.Printf("   ✅ Found %d cluster(s) in subscription %s\n", len(result.clusters), result.subscription)
+		}
+		mu.Lock()
+		allClusters = append(allClusters, result.clusters...)
+		mu.Unlock()
 	}
 
 	if accessibleSubscriptions == 0 {

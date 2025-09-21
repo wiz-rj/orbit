@@ -4,6 +4,34 @@ All changes to Orbit will be documented here!
 
 ## ALPHAS
 
+## [0.0.5] - 2025-09-21
+
+### Added
+- **Parallelism API Calls**: Enhanced cluster discovery with parallel API calls across all providers for significantly faster cluster detection and load times rather than sequential calls.
+  - AWS EKS, Google GKE, and Azure AKS clusters are now discovered concurrently
+  - Reduced discovery time from sequential to parallel execution
+  - Improved debug logging to track parallel discovery progress
+- **Quick CLI Operations**: New command-line flags for rapid cluster operations without interactive UI
+  - `--eks-add cluster-name`: Quick add AWS EKS cluster to kubeconfig
+  - `--eks-switch cluster-name`: Quick switch to AWS EKS cluster context
+  - `--gke-add cluster-name`: Quick add Google GKE cluster to kubeconfig
+  - `--gke-switch cluster-name`: Quick switch to Google GKE cluster context
+  - `--aks-add cluster-name`: Quick add Azure AKS cluster to kubeconfig
+  - `--aks-switch cluster-name`: Quick switch to Azure AKS cluster context
+- **Enhanced Performance**: Optimized cluster discovery and operations for better user experience
+- **CI/CD Integration**: Quick operations for automation and scripting workflows
+
+### Changed
+- **Discovery Process**: Cluster discovery now uses goroutines for parallel execution across providers
+- **Command Structure**: New quick operation flags
+- **UI Scaling**: Fixed stupid scaling issue with the UI when enabling details pane (thanks Cursor)
+
+### Technical Details
+- Implemented `discoverClustersParallel()` method with sync.WaitGroup and channels (speeeeeeeed)
+- Added `QuickAddCluster()` and `QuickSwitchCluster()` methods for rapid operations
+- Enhanced command-line flag handling in `cmd/root.go`
+- Improved error handling and user feedback for quick operations
+
 ## [0.0.4] - 2025-09-11
 
 ## Added
@@ -161,6 +189,8 @@ All changes to Orbit will be documented here!
 ## Version History
 
 **ALPHA**
+- **0.0.5**: Quick CLI Commands, Parallelism for API Calls, UI buggy window fix
+- **0.0.4**: AWS Region override and version check
 - **0.0.3**: Enhanced GCP/Azure API integration, status normalization, comprehensive documentation, and improved cluster matching
 - **0.0.2**: UI/UX improvements with responsive design and bottom-pinned instructions
 - **0.0.1**: Initial release with core multi-cloud cluster management functionality
