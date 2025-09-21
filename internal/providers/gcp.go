@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2/google"
@@ -113,6 +114,8 @@ func (p *GCPProvider) ListClusters() ([]Cluster, error) {
 		return nil, fmt.Errorf("failed to list projects: %w", err)
 	}
 
+	fmt.Printf("🔍 Checking Google GKE clusters across %d project(s): %v\n", len(projects), projects)
+
 	// List clusters in each project across different regions
 	regions := []string{
 		"us-central1", "us-east1", "us-west1", "us-west2", "us-east4",
@@ -121,16 +124,77 @@ func (p *GCPProvider) ListClusters() ([]Cluster, error) {
 		"australia-southeast1", "southamerica-east1",
 	}
 
+	// Create a slice of all project-region combinations
+	type projectRegion struct {
+		projectID string
+		region    string
+	}
+
+	var projectRegions []projectRegion
 	for _, projectID := range projects {
 		for _, region := range regions {
-			clusters, err := p.listClustersInRegion(ctx, projectID, region)
-			if err != nil {
-				// Log error but continue with other regions/projects
-				fmt.Printf("Warning: Failed to list clusters in project %s, region %s: %v\n", projectID, region, err)
-				continue
-			}
-			allClusters = append(allClusters, clusters...)
+			projectRegions = append(projectRegions, projectRegion{projectID, region})
 		}
+	}
+
+	// Process all project-region combinations in parallel
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+
+	// Channel to collect results from each project-region combination
+	type regionResult struct {
+		projectID string
+		region    string
+		clusters  []Cluster
+		err       error
+	}
+
+	results := make(chan regionResult, len(projectRegions))
+
+	// Launch goroutines for each project-region combination
+	for _, pr := range projectRegions {
+		wg.Add(1)
+		go func(projectID, region string) {
+			defer wg.Done()
+			clusters, err := p.listClustersInRegion(ctx, projectID, region)
+			results <- regionResult{
+				projectID: projectID,
+				region:    region,
+				clusters:  clusters,
+				err:       err,
+			}
+		}(pr.projectID, pr.region)
+	}
+
+	// Close results channel when all goroutines complete
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	// Track which projects we've seen to print project headers
+	seenProjects := make(map[string]bool)
+
+	// Collect results
+	for result := range results {
+		if result.err != nil {
+			// Log error but continue with other regions/projects
+			fmt.Printf("Warning: Failed to list clusters in project %s, region %s: %v\n", result.projectID, result.region, result.err)
+			continue
+		}
+
+		// Print project header if this is the first region for this project
+		if !seenProjects[result.projectID] {
+			fmt.Printf("🔍 Checking project: %s\n", result.projectID)
+			seenProjects[result.projectID] = true
+		}
+
+		if len(result.clusters) > 0 {
+			fmt.Printf("   ✅ Found %d cluster(s) in region %s\n", len(result.clusters), result.region)
+		}
+		mu.Lock()
+		allClusters = append(allClusters, result.clusters...)
+		mu.Unlock()
 	}
 
 	return allClusters, nil
