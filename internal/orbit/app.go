@@ -1439,7 +1439,7 @@ func (app *OrbitApp) findClusterNameConflicts(clusterName, excludeProvider strin
 // checkVersion checks for the latest version and returns the update message
 func (app *OrbitApp) checkVersion(version string) string {
 	//url := "https://gitlab.com/RMJx1/orbit/-/raw/main/version.txt?ref_type=heads"
-	url := "https://pastebin.com/raw/M5ebybgf"
+	url := "https://pastebin.com/raw/1dAjKzhf"
 	var body []byte
 	var err error
 

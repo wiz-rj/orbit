@@ -4,10 +4,10 @@ All changes to Orbit will be documented here!
 
 ## ALPHAS
 
-## [0.0.5] - 2025-01-XX
+## [0.0.5] - 2025-09-21
 
 ### Added
-- **Parallel API Calls**: Enhanced cluster discovery with parallel API calls across all providers for significantly faster cluster detection and load times!
+- **Parallelism API Calls**: Enhanced cluster discovery with parallel API calls across all providers for significantly faster cluster detection and load times rather than sequential calls.
   - AWS EKS, Google GKE, and Azure AKS clusters are now discovered concurrently
   - Reduced discovery time from sequential to parallel execution
   - Improved debug logging to track parallel discovery progress
@@ -19,15 +19,15 @@ All changes to Orbit will be documented here!
   - `--aks-add cluster-name`: Quick add Azure AKS cluster to kubeconfig
   - `--aks-switch cluster-name`: Quick switch to Azure AKS cluster context
 - **Enhanced Performance**: Optimized cluster discovery and operations for better user experience
-- **CI/CD Integration**: Quick operations perfect for automation and scripting workflows
+- **CI/CD Integration**: Quick operations for automation and scripting workflows
 
 ### Changed
 - **Discovery Process**: Cluster discovery now uses goroutines for parallel execution across providers
-- **Command Structure**: Enhanced CLI with new quick operation flags
-- **Documentation**: Updated README with quick operation examples and usage patterns
+- **Command Structure**: New quick operation flags
+- **UI Scaling**: Fixed stupid scaling issue with the UI when enabling details pane (thanks Cursor)
 
 ### Technical Details
-- Implemented `discoverClustersParallel()` method with sync.WaitGroup and channels
+- Implemented `discoverClustersParallel()` method with sync.WaitGroup and channels (speeeeeeeed)
 - Added `QuickAddCluster()` and `QuickSwitchCluster()` methods for rapid operations
 - Enhanced command-line flag handling in `cmd/root.go`
 - Improved error handling and user feedback for quick operations
@@ -189,6 +189,8 @@ All changes to Orbit will be documented here!
 ## Version History
 
 **ALPHA**
+- **0.0.5**: Quick CLI Commands, Parallelism for API Calls, UI buggy window fix
+- **0.0.4**: AWS Region override and version check
 - **0.0.3**: Enhanced GCP/Azure API integration, status normalization, comprehensive documentation, and improved cluster matching
 - **0.0.2**: UI/UX improvements with responsive design and bottom-pinned instructions
 - **0.0.1**: Initial release with core multi-cloud cluster management functionality
