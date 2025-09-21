@@ -183,20 +183,8 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) (*ClusterSelecti
 		}
 	}
 
-	// If multiple clusters selected, show context selection prompt
-	if len(selectedClusters) > 1 {
-		contextCluster, err := ui.showContextSelectionPrompt(selectedClusters)
-		if err != nil {
-			return nil, err
-		}
-		// Mark the selected context cluster as the one to switch to
-		for i := range selectedClusters {
-			if selectedClusters[i].Name == contextCluster.Name {
-				selectedClusters[i].ContextName = selectedClusters[i].ContextName + " (current)"
-				break
-			}
-		}
-	}
+	// Do not automatically set any cluster as current context
+	// Only clusters explicitly marked with "(current)" will be set as current context
 
 	return &ClusterSelectionResult{
 		SelectedClusters: selectedClusters,
@@ -468,6 +456,44 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 				}
 			}
+		case "c":
+			// Set current context
+			if len(ui.list.Items()) > 0 {
+				selectedIndex := ui.list.Index()
+				if selectedIndex < len(ui.list.Items()) {
+					item := ui.list.Items()[selectedIndex].(clusterItem)
+					clusterID := ui.getClusterID(item.cluster)
+
+					// Check if this cluster is already selected
+					if !item.selected {
+						ui.message = "⚠️  Please select this cluster first before setting it as current context"
+						ui.messageTimer = 50
+						return ui, tea.Tick(time.Millisecond*100, func(t time.Time) tea.Msg {
+							return messageTimeoutMsg{}
+						})
+					}
+
+					// Mark this cluster as the current context
+					// First, clear any existing current context markers
+					for i := range ui.clusters {
+						ui.clusters[i].ContextName = strings.TrimSuffix(ui.clusters[i].ContextName, " (current)")
+					}
+
+					// Set the selected cluster as current context
+					for i := range ui.clusters {
+						if ui.getClusterID(ui.clusters[i]) == clusterID {
+							ui.clusters[i].ContextName = ui.clusters[i].ContextName + " (current)"
+							break
+						}
+					}
+
+					ui.message = fmt.Sprintf("🎯 Set %s as current context", item.cluster.Name)
+					ui.messageTimer = 50
+
+					// Update the list to reflect the new current context
+					ui.updateListWithPersistentSelections()
+				}
+			}
 		case "left":
 			// Switch to previous tab
 			ui.tabIndex = (ui.tabIndex - 1 + len(ui.tabs)) % len(ui.tabs)
@@ -645,9 +671,9 @@ func (ui OrbitUI) View() string {
 	helpStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Padding(1, 0)
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("170")).Padding(0, 1)
 
-	title := titleStyle.Render("🚀 Orbit - Multi-Cloud Provider Kubernetes Cluster Manager v" + ui.version + " - " + ui.updateMsg)
-	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • U: Unlock/Lock Cluster • Ctrl+C: Quit • /: Filter")
-	legend := helpStyle.Render("✓: Selected • 🔵: Current context • 🔒: Locked (cannot be deselected) • 🔓: Unlocked (can be deselected) • ⚪: Not in kubeconfig • (Press 'U' to unlock locked clusters)")
+	title := titleStyle.Render("🪐 Orbit - Multi-Cloud Provider Kubernetes Cluster Manager v" + ui.version + " - " + ui.updateMsg)
+	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • U: Unlock/Lock Cluster • C: Set Current Context • Ctrl+C: Quit • /: Filter")
+	legend := helpStyle.Render("✓: Selected • 🎯: Current context • 🔒: Locked (cannot be deselected) • 🔓: Unlocked (can be deselected) • ⚪: Not in kubeconfig • (Press 'U' to unlock locked clusters)")
 
 	// Create tabs
 	tabs := ui.renderTabs()
@@ -786,7 +812,7 @@ ____^/\___^--____/\____O______________/\/\---/\___________---__________________^
 	title := lipgloss.NewStyle().
 		Bold(true).
 		Foreground(lipgloss.Color("255")).
-		Render("Orbit✨")
+		Render("Orbit🪐")
 
 	subtitle := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("240")).
@@ -1059,15 +1085,17 @@ func (i clusterItem) Title() string {
 		selected = "✓"
 	}
 
-	// Show existing kubeconfig indicator
+	// Show current context indicator
 	existingIndicator := ""
-	if i.cluster.ExistsInKubeconfig {
-		if i.cluster.IsCurrentContext {
-			existingIndicator = " 🔵🔒" // Blue dot + lock for current context
-		} else {
-			existingIndicator = " 🔒" // Lock for pre-selected clusters
-		}
-		// Note: Existing clusters are pre-selected, so the selection ✓ will show naturally
+	if i.cluster.IsCurrentContext {
+		// This cluster is the current context in kubeconfig
+		existingIndicator = " 🎯" // Target icon for current context
+	} else if strings.Contains(i.cluster.ContextName, "(current)") {
+		// This cluster is marked as current in this session
+		existingIndicator = " 🎯" // Target icon for current context (user-selected in this session)
+	} else if i.cluster.ExistsInKubeconfig {
+		// This cluster exists in kubeconfig but is not current
+		existingIndicator = " 🔒" // Lock for pre-selected clusters
 	}
 
 	// Color the cluster name based on provider
@@ -1157,19 +1185,15 @@ func (i clusterItem) Description() string {
 
 	// Add compact kubeconfig status information
 	kubeconfigInfo := ""
-	if i.cluster.ExistsInKubeconfig {
-		if i.cluster.IsCurrentContext {
-			if i.isUnlocked {
-				kubeconfigInfo = " | 🔵 Current (Unlocked)"
-			} else {
-				kubeconfigInfo = " | 🔵 Current (Locked)"
-			}
+	if i.cluster.IsCurrentContext {
+		kubeconfigInfo = " | 🎯 Current Context"
+	} else if strings.Contains(i.cluster.ContextName, "(current)") {
+		kubeconfigInfo = " | 🎯 Current Context"
+	} else if i.cluster.ExistsInKubeconfig {
+		if i.isUnlocked {
+			kubeconfigInfo = fmt.Sprintf(" | ✓ %s (Unlocked)", i.cluster.ExistingContext)
 		} else {
-			if i.isUnlocked {
-				kubeconfigInfo = fmt.Sprintf(" | ✓ %s (Unlocked)", i.cluster.ExistingContext)
-			} else {
-				kubeconfigInfo = fmt.Sprintf(" | ✓ %s (Locked)", i.cluster.ExistingContext)
-			}
+			kubeconfigInfo = fmt.Sprintf(" | ✓ %s (Locked)", i.cluster.ExistingContext)
 		}
 	} else {
 		kubeconfigInfo = " | ⚪ New"

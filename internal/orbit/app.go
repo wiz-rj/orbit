@@ -119,7 +119,7 @@ func (app *OrbitApp) Run() error {
 			}
 		}
 	}
-	fmt.Printf("🔍 Found %d clusters, %d already in kubeconfig (%d as current context)\n",
+	fmt.Printf("\n🔍 Found %d clusters, %d already in kubeconfig (%d as current context)\n",
 		len(allClusters), existingCount, currentContextCount)
 	if existingCount > 0 {
 		fmt.Printf("💡 %d existing clusters are pre-selected. You can deselect them if you don't want to update them.\n", existingCount)
@@ -159,7 +159,7 @@ func (app *OrbitApp) Run() error {
 	}
 
 	if !hasSelectedClusters && !hasPreselectedClusters {
-		fmt.Println("No clusters found. Exiting.")
+		fmt.Println("\n🫙 No clusters selected. Exiting.")
 		return nil
 	}
 
@@ -193,24 +193,51 @@ func (app *OrbitApp) Run() error {
 			if err := app.addClusterToKubeconfig(cluster); err != nil {
 				log.Printf("Warning: Failed to add cluster %s: %v", cluster.Name, err)
 			} else {
-				fmt.Printf("✅ Added cluster: %s (%s) - Set as current context\n", cluster.Name, cluster.Provider)
-				// Set as current context after adding
-				if err := app.switchContext(cluster); err != nil {
-					log.Printf("Warning: Failed to set current context for %s: %v", cluster.Name, err)
+				fmt.Printf("✅ Added cluster: %s (%s)\n", cluster.Name, cluster.Provider)
+
+				// Handle context setting based on provider
+				if cluster.Provider == "AWS EKS" {
+					// AWS EKS automatically sets the context when adding the cluster
+					fmt.Printf("🎯 AWS EKS automatically set %s as current context\n", cluster.Name)
+					// Update the IsCurrentContext flag for all clusters after AWS auto-set
+					app.updateCurrentContextFlags()
+				} else {
+					// For GKE/AKS, only set as current context if explicitly marked
+					if strings.Contains(cluster.ContextName, "(current)") {
+						fmt.Printf("🎯 Setting %s as current context\n", cluster.Name)
+						if err := app.switchContext(cluster); err != nil {
+							log.Printf("Warning: Failed to set current context for %s: %v", cluster.Name, err)
+						}
+						// Update the IsCurrentContext flag for all clusters after setting current context
+						app.updateCurrentContextFlags()
+					} else {
+						fmt.Printf("ℹ️  %s has been added to kubeconfig. Use 'C' keybinding or CLI flag to set it as current context.\n", cluster.Name)
+					}
 				}
 			}
 		} else {
-			// Cluster already exists, just set as current context if needed
-			fmt.Printf("ℹ️  Cluster %s (%s) already exists in kubeconfig\n", cluster.Name, cluster.Provider)
-			if err := app.switchContext(cluster); err != nil {
-				log.Printf("Warning: Failed to set current context for %s: %v", cluster.Name, err)
+			// Cluster already exists
+			app.debugLog("ℹ️  Cluster %s (%s) already exists in kubeconfig\n", cluster.Name, cluster.Provider)
+
+			// Only set as current context if explicitly marked
+			if strings.Contains(cluster.ContextName, "(current)") {
+				fmt.Printf("🎯 Setting %s as current context\n", cluster.Name)
+				if err := app.switchContext(cluster); err != nil {
+					log.Printf("Warning: Failed to set current context for %s: %v", cluster.Name, err)
+				}
+				// Update the IsCurrentContext flag for all clusters after setting current context
+				app.updateCurrentContextFlags()
+			} else {
+				if cluster.Provider != "AWS EKS" {
+					fmt.Printf("ℹ️  Use 'C' keybinding or CLI flag to set %s as current context.\n", cluster.Name)
+				}
 			}
 		}
 
 		// Clean up unselected clusters from kubeconfig
 		app.cleanupUnselectedClusters(selectedClusters.SelectedClusters, selectedClusters.AllClusters)
 
-		fmt.Println("✨ Done! Your clusters have been processed.")
+		fmt.Println("\n🪐 Done! Your clusters have been processed.")
 		return nil
 	}
 
@@ -244,7 +271,7 @@ func (app *OrbitApp) Run() error {
 			}
 		} else {
 			// Cluster already exists, no need to add/update
-			fmt.Printf("ℹ️  Cluster %s (%s) already exists in kubeconfig\n", cluster.Name, cluster.Provider)
+			app.debugLog("ℹ️  Cluster %s (%s) already exists in kubeconfig\n", cluster.Name, cluster.Provider)
 		}
 	}
 
@@ -255,25 +282,35 @@ func (app *OrbitApp) Run() error {
 			if err := app.addClusterToKubeconfig(*currentContextCluster); err != nil {
 				log.Printf("Warning: Failed to add cluster %s: %v", currentContextCluster.Name, err)
 			} else {
-				fmt.Printf("✅ Added cluster: %s (%s) - Set as current context\n", currentContextCluster.Name, currentContextCluster.Provider)
-				// Set as current context after adding
-				if err := app.switchContext(*currentContextCluster); err != nil {
-					log.Printf("Warning: Failed to set current context for %s: %v", currentContextCluster.Name, err)
+				if currentContextCluster.Provider == "AWS EKS" {
+					fmt.Printf("✅ Added cluster: %s (%s) - AWS EKS automatically set as current context\n", currentContextCluster.Name, currentContextCluster.Provider)
+				} else {
+					fmt.Printf("✅ Added cluster: %s (%s) - Set as current context\n", currentContextCluster.Name, currentContextCluster.Provider)
+					// Set as current context after adding (for GKE/AKS)
+					if err := app.switchContext(*currentContextCluster); err != nil {
+						log.Printf("Warning: Failed to set current context for %s: %v", currentContextCluster.Name, err)
+					}
 				}
 			}
 		} else {
 			// Cluster already exists, just set as current context
-			fmt.Printf("ℹ️  Cluster %s (%s) already exists, setting as current context\n", currentContextCluster.Name, currentContextCluster.Provider)
+			app.debugLog("ℹ️  Cluster %s (%s) already exists, setting as current context\n", currentContextCluster.Name, currentContextCluster.Provider)
 			if err := app.switchContext(*currentContextCluster); err != nil {
 				log.Printf("Warning: Failed to set current context for %s: %v", currentContextCluster.Name, err)
 			}
 		}
+
+		// Update the IsCurrentContext flag for all clusters after setting current context
+		app.updateCurrentContextFlags()
+	} else {
+		// No current context was explicitly set, inform the user
+		fmt.Println("\nℹ️  No current context was explicitly set. Your kubectl context remains unchanged.")
 	}
 
 	// Clean up unselected clusters from kubeconfig
 	app.cleanupUnselectedClusters(selectedClusters.SelectedClusters, selectedClusters.AllClusters)
 
-	fmt.Println("✨ Done! Your clusters have been processed.")
+	fmt.Println("\n🪐 Done! Your clusters have been processed.")
 	return nil
 }
 
@@ -556,6 +593,80 @@ func (app *OrbitApp) switchContext(cluster providers.Cluster) error {
 	return nil
 }
 
+// updateCurrentContextFlags updates the IsCurrentContext flag for all discovered clusters
+// based on the current kubeconfig state
+func (app *OrbitApp) updateCurrentContextFlags() {
+	// Get the current context from kubeconfig
+	existingClusters, err := providers.GetExistingClusters(app.kubeconfigPath)
+	if err != nil {
+		log.Printf("Warning: Failed to get existing clusters for current context update: %v", err)
+		return
+	}
+
+	// Find the current context
+	var currentContextName string
+	for _, existing := range existingClusters {
+		if existing.IsCurrent {
+			currentContextName = existing.ContextName
+			break
+		}
+	}
+
+	if currentContextName == "" {
+		app.debugLog("🔍 No current context found in kubeconfig\n")
+		return
+	}
+
+	app.debugLog("🔍 Current context in kubeconfig: %s\n", currentContextName)
+
+	// Update the IsCurrentContext flag for all discovered clusters
+	for i := range app.discoveredClusters {
+		// Reset the flag first
+		app.discoveredClusters[i].IsCurrentContext = false
+
+		// Check if this cluster matches the current context by multiple methods
+		matches := false
+
+		// Method 1: Check by ExistingContext
+		if app.discoveredClusters[i].ExistingContext == currentContextName {
+			matches = true
+		}
+
+		// Method 2: Check by ContextName (for newly added clusters)
+		if !matches && app.discoveredClusters[i].ContextName == currentContextName {
+			matches = true
+		}
+
+		// Method 3: Check by cluster name matching (for AWS EKS clusters)
+		if !matches && app.discoveredClusters[i].Provider == "AWS EKS" {
+			// For AWS EKS, the context name might be the ARN, so check if cluster name matches
+			if strings.Contains(currentContextName, app.discoveredClusters[i].Name) {
+				matches = true
+			}
+		}
+
+		// Method 4: Check by CA certificate matching
+		if !matches {
+			for _, existing := range existingClusters {
+				if existing.ContextName == currentContextName &&
+					existing.Cert != "" &&
+					app.discoveredClusters[i].Certificate != "" &&
+					existing.Cert == app.discoveredClusters[i].Certificate {
+					matches = true
+					break
+				}
+			}
+		}
+
+		if matches {
+			app.discoveredClusters[i].IsCurrentContext = true
+			app.discoveredClusters[i].ExistingContext = currentContextName // Update this for future reference
+			app.debugLog("🔍 Updated cluster %s as current context (matched by %s)\n",
+				app.discoveredClusters[i].Name, currentContextName)
+		}
+	}
+}
+
 // setCurrentContext sets the specified cluster as the current context in kubeconfig
 func (app *OrbitApp) setCurrentContext(cluster providers.Cluster) error {
 	// For AWS EKS clusters, the context is already set by the AWS CLI
@@ -822,7 +933,7 @@ func (app *OrbitApp) normalizeEndpoint(endpoint string) string {
 
 // showKubeconfigSummary displays a summary of what will happen to the kubeconfig
 func (app *OrbitApp) showKubeconfigSummary(allClusters, selectedClusters []providers.Cluster) {
-	fmt.Println("📋 Kubeconfig Summary:")
+	fmt.Println("\n📋 Kubeconfig Summary:")
 
 	// Count clusters by action
 	var toAdd, toUpdate, toRemove int
@@ -868,9 +979,9 @@ func (app *OrbitApp) showKubeconfigSummary(allClusters, selectedClusters []provi
 	if toRemove > 0 {
 		fmt.Printf("   🗑️  %d initially selected clusters will be removed (deselected)\n", toRemove)
 	}
-	if toAdd == 0 && toUpdate == 0 && toRemove == 0 {
-		fmt.Println("   ✨ No changes needed")
-	}
+	//if toAdd == 0 && toUpdate == 0 && toRemove == 0 {
+	//	fmt.Println("   ✨ No changes needed")
+	//}
 
 	// Show detailed summary of what will happen to each selected cluster
 	app.debugLog("\n🔍 Debug: Action Summary for Selected Clusters:\n")
@@ -939,6 +1050,24 @@ func (app *OrbitApp) showKubeconfigSummary(allClusters, selectedClusters []provi
 	}
 	if initiallySelectedCount > 0 {
 		fmt.Printf("   📍 %d clusters were initially pre-selected\n", initiallySelectedCount)
+		fmt.Printf("         AWS EKS:\n")
+		for _, cluster := range allClusters {
+			if cluster.Preselected && cluster.Provider == "AWS EKS" {
+				fmt.Printf("           %s\n", cluster.Name)
+			}
+		}
+		fmt.Printf("         Google GKE:\n")
+		for _, cluster := range allClusters {
+			if cluster.Preselected && cluster.Provider == "Google GKE" {
+				fmt.Printf("           %s\n", cluster.Name)
+			}
+		}
+		fmt.Printf("         Azure AKS:\n")
+		for _, cluster := range allClusters {
+			if cluster.Preselected && cluster.Provider == "Azure AKS" {
+				fmt.Printf("           %s\n", cluster.Name)
+			}
+		}
 	}
 
 	// Debug: Show detailed selection status
@@ -1061,7 +1190,6 @@ func (app *OrbitApp) deleteClustersFromKubeconfig(clustersToRemove []providers.C
 	if err := clientcmd.WriteToFile(*config, backupPath); err != nil {
 		return fmt.Errorf("failed to create backup: %w", err)
 	}
-	fmt.Printf("💾 Created backup: %s\n", backupPath)
 	app.debugLog("💾 Created backup: %s\n", backupPath)
 
 	// Track what we're deleting for logging
@@ -1142,18 +1270,81 @@ func (app *OrbitApp) deleteClustersFromKubeconfig(clustersToRemove []providers.C
 		return fmt.Errorf("failed to write updated kubeconfig: %w", err)
 	}
 
-	// Unset current context if it was removed
+	// Handle current context if it was removed
 	if currentContextUnset {
-		app.debugLog("🗑️  Unsetting current context\n")
-		config.CurrentContext = ""
+		app.debugLog("🗑️  Current context was removed, attempting to set a new one\n")
 
-		// Write the updated kubeconfig again with current context unset
-		if err := clientcmd.WriteToFile(*config, app.kubeconfigPath); err != nil {
-			return fmt.Errorf("failed to write updated kubeconfig with unset current context: %w", err)
+		// Try to set a new current context from remaining contexts
+		if len(config.Contexts) > 0 {
+			var newCurrentContext string
+			var fallbackContext string
+
+			// First, try to find a context that corresponds to an existing Orbit-managed cluster
+			for contextName := range config.Contexts {
+				// Check if this context corresponds to any of our discovered clusters
+				for _, cluster := range app.discoveredClusters {
+					if cluster.ExistingContext == contextName || cluster.ContextName == contextName {
+						newCurrentContext = contextName
+						app.debugLog("🎯 Found Orbit-managed cluster context: %s (cluster: %s)\n", contextName, cluster.Name)
+						break
+					}
+				}
+				if newCurrentContext != "" {
+					break
+				}
+
+				// Keep track of first available context as fallback
+				if fallbackContext == "" {
+					fallbackContext = contextName
+				}
+			}
+
+			// If no Orbit-managed cluster found, use fallback
+			if newCurrentContext == "" && fallbackContext != "" {
+				newCurrentContext = fallbackContext
+				app.debugLog("⚠️  No Orbit-managed cluster found, using fallback context: %s\n", fallbackContext)
+			}
+
+			if newCurrentContext != "" {
+				config.CurrentContext = newCurrentContext
+				app.debugLog("✅ Set new current context to: %s\n", newCurrentContext)
+
+				// Write the updated kubeconfig with new current context
+				if err := clientcmd.WriteToFile(*config, app.kubeconfigPath); err != nil {
+					return fmt.Errorf("failed to write updated kubeconfig with new current context: %w", err)
+				}
+
+				if newCurrentContext == fallbackContext && fallbackContext != "" {
+					fmt.Printf("✅ Current context has been automatically set to: %s (fallback)\n", newCurrentContext)
+				} else {
+					fmt.Printf("✅ Current context has been automatically set to: %s\n", newCurrentContext)
+				}
+			} else {
+				// No contexts available, unset current context
+				config.CurrentContext = ""
+				app.debugLog("⚠️  No contexts available, unsetting current context\n")
+
+				// Write the updated kubeconfig with unset current context
+				if err := clientcmd.WriteToFile(*config, app.kubeconfigPath); err != nil {
+					return fmt.Errorf("failed to write updated kubeconfig with unset current context: %w", err)
+				}
+
+				fmt.Printf("⚠️  Current context has been unset from kubeconfig\n")
+				fmt.Printf("   You can set a new current context with: kubectl config use-context <context-name>\n\n")
+			}
+		} else {
+			// No contexts available, unset current context
+			config.CurrentContext = ""
+			app.debugLog("⚠️  No contexts available, unsetting current context\n")
+
+			// Write the updated kubeconfig with unset current context
+			if err := clientcmd.WriteToFile(*config, app.kubeconfigPath); err != nil {
+				return fmt.Errorf("failed to write updated kubeconfig with unset current context: %w", err)
+			}
+
+			fmt.Printf("⚠️  Current context has been unset from kubeconfig\n")
+			fmt.Printf("   You can set a new current context with: kubectl config use-context <context-name>\n\n")
 		}
-
-		fmt.Printf("⚠️  Current context has been unset from kubeconfig\n")
-		fmt.Printf("   You can set a new current context with: kubectl config use-context <context-name>\n\n")
 	}
 
 	// Log summary of what was deleted
@@ -1166,7 +1357,7 @@ func (app *OrbitApp) deleteClustersFromKubeconfig(clustersToRemove []providers.C
 	}
 
 	// Show backup information
-	fmt.Printf("💾 Backup created: %s\n", backupPath)
+	fmt.Printf("💾 Backup saved: %s\n", backupPath)
 	fmt.Printf("   You can restore from this backup if needed\n")
 
 	return nil
