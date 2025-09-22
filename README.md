@@ -371,6 +371,15 @@ Want to try Orbit without real credentials?
 orbit --mock
 ```
 
+#### Sample Kubeconfig File
+
+I have also included a sample kubeconfig file which mocks the mock provider's cluster's information, this means you can test removal and change of context for the mock data (add does not work as it uses actual CSP commands which fail).
+
+To use this simply run:
+
+```bash
+orbit --mock -k sample-kubeconfig
+```
 
 This runs with sample data so you can explore the interface.
 

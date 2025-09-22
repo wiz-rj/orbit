@@ -20,6 +20,7 @@ All changes to Orbit will be documented here!
   - `--aks-switch cluster-name`: Quick switch to Azure AKS cluster context
 - **Enhanced Performance**: Optimized cluster discovery and operations for better user experience
 - **CI/CD Integration**: Quick operations for automation and scripting workflows
+- **Enhanced Mock Data**: Included a sample kubeconfig file to match the mock data to allow users to test before using with actual CSPs.
 
 ### Changed
 - **Discovery Process**: Cluster discovery now uses goroutines for parallel execution across providers
@@ -27,6 +28,7 @@ All changes to Orbit will be documented here!
 - **UI Scaling**: Fixed stupid scaling issue with the UI when enabling details pane (thanks Cursor)
 - **User Summary**: Improved output of operations and action summaries as well as better formatting
 - **Improved Context Switching**: Added improved cluster context switching with use of 'C' key
+
 
 ### Bug Squashing
 - **Buggy Case Handling**: Fixed cases where the context detection, handling and updating would not reflect correctly in UI
@@ -37,6 +39,7 @@ All changes to Orbit will be documented here!
 - Added `QuickAddCluster()` and `QuickSwitchCluster()` methods for rapid operations
 - Enhanced command-line flag handling in `cmd/root.go`
 - Improved error handling and user feedback for quick operations
+- Created matching kubeconfig file which mimicks the mock providers data under the mock.go providers file
 
 ## [0.0.4] - 2025-09-11
 
