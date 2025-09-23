@@ -2,6 +2,8 @@
 
 🚀 **Orbit** is a powerful CLI tool that helps you discover and manage Kubernetes clusters across multiple cloud providers with an interactive terminal-based GUI. Think of it as a "K9s for cluster discovery" - it automatically finds all your clusters across AWS EKS, Google GKE, and Azure AKS, then lets you pick which ones to add to your kubeconfig.
 
+![orbit](https://rmjj.co.uk/cv/images/orbit1.png)
+
 ## What Orbit Does
 
 Orbit solves a common problem: you have Kubernetes clusters scattered across different cloud providers, and you want to easily access them all from your local machine. Instead of manually running `aws eks update-kubeconfig`, `gcloud container clusters get-credentials`, or `az aks get-credentials` for each cluster, Orbit does the heavy lifting for you.
@@ -22,6 +24,8 @@ Think of it as managing all your floating clusters in the cloud :)
 - **🔗 Kubeconfig Integration**: Seamlessly adds selected clusters to your local kubeconfig via CSP CLI tools
 - **🔒 Smart Matching**: Recognizes clusters you've already added and won't duplicate them
 - **🎮 Context Management**: Optionally switch to your selected cluster automatically
+
+![orbit](https://rmjj.co.uk/cv/images/orbit3.png)
 
 ## Quick Start
 
@@ -78,6 +82,8 @@ Orbit works with your existing cloud credentials - no additional setup required!
 **API Requirements:**
 - EKS API enabled in AWS regions where clusters exist
 
+- https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users_create.html
+
 #### Google GKE
 **Recommended (Most Secure):** Service Account with Application Default Credentials
 - **Service Account Key** via `GOOGLE_APPLICATION_CREDENTIALS` environment variable - Most secure for automation
@@ -93,6 +99,8 @@ Orbit works with your existing cloud credentials - no additional setup required!
 # Download service account key from GCP Console
 export GOOGLE_APPLICATION_CREDENTIALS="/path/to/service-account-key.json"
 ```
+
+- https://cloud.google.com/iam/docs/service-accounts-create
 
 **GCP Project Discovery Options:**
 - **Default Mode** (fast): Discovers clusters in your current gcloud project only
@@ -123,6 +131,8 @@ orbit --use-resource-manager  # Same as above
 **Recommended (Most Secure):** Managed Identity or Service Principal
 - **Managed Identity** - Automatically provided when running on Azure resources (VMs, AKS nodes) - Most secure, no secrets stored
 - **Service Principal** via environment variables (`AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`) - Secure for CI/CD
+
+- https://learn.microsoft.com/en-us/cli/azure/azure-cli-sp-tutorial-1?view=azure-cli-latest&tabs=bash
 
 **Fallback:** User credentials (less secure)
 - `~/.azure/` from `az login` - Interactive user authentication, not recommended for production
@@ -159,6 +169,8 @@ export AZURE_TENANT_ID="your-tenant-id"
 | **Azure AKS** | `Microsoft.Resources/subscriptions/read`, `Microsoft.ContainerService/managedClusters/read`, `Microsoft.ContainerService/managedClusters/listClusterUserCredential/action` | Resource Manager + Container Service APIs | All accessible subscriptions | **Endpoint (primary)** - CA certs require expensive API calls |
 
 ## Technical Notes
+
+
 
 ### Cluster Matching Strategies
 
@@ -233,6 +245,8 @@ The interface is intuitive and keyboard-driven:
 
 ### Visual Indicators
 
+![](https://rmjj.co.uk/cv/images/orbit3.png)
+
 The interface uses clear visual cues:
 - **✓**: Selected cluster
 - **🟢**: Running/Active cluster
@@ -243,7 +257,11 @@ The interface uses clear visual cues:
 - **🔓**: Unlocked cluster (can be deselected)
 - **🔵**: Current kubectl context
 
+![](https://rmjj.co.uk/cv/images/orbit7.png)
+
 ### Cluster Information
+
+![](https://rmjj.co.uk/cv/images/orbit6.png)
 
 Each cluster shows:
 - **Name and provider** 
@@ -255,6 +273,8 @@ Each cluster shows:
 ### Planned Changes
 
 Orbit displays Terraform style outputs in order to provide clarity over changes on cluster and allows user to confirm or deny changes with 'y/N'.
+
+![](https://rmjj.co.uk/cv/images/orbit4.png)
 
 #### Changes Made
 
