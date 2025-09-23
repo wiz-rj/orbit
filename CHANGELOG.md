@@ -2,6 +2,10 @@
 
 All changes to Orbit will be documented here!
 
+## BETAS
+
+## [0.1.0] - 2025-09-23 🎉
+
 ## ALPHAS
 
 ## [0.0.5] - 2025-09-21
