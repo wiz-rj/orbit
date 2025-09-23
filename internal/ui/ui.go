@@ -566,7 +566,6 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 					// Debug logging
 					ui.debugLog("🔍 DEBUG: Cluster %s selection changed to: %v\n", item.cluster.Name, item.selected)
-					ui.debugLog("🔍 DEBUG: Updated main clusters slice for cluster %s\n", item.cluster.Name)
 
 					// Update the item in the list
 					ui.list.Items()[selectedIndex] = item
@@ -609,10 +608,6 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 							break
 						}
 					}
-
-					// Debug logging
-					ui.debugLog("🔍 DEBUG: Cluster %s selection changed to: %v\n", item.cluster.Name, item.selected)
-					ui.debugLog("🔍 DEBUG: Updated main clusters slice for cluster %s\n", item.cluster.Name)
 
 					// Update the item in the list
 					ui.list.Items()[selectedIndex] = item
