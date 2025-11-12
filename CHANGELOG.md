@@ -2,7 +2,58 @@
 
 All changes to Orbit will be documented here!
 
-## BETAS
+
+## [1.0.1] - 2025-11-12
+
+### Added
+
+- **Oracle OKE Provider**: Enhanced cluster discovery with Oracle OKE Support! 
+- **New CLI Operations**: Added flags to enable specific providers for faster workflows.
+  - `--eks`: Enable only Amazon EKS Provider
+  - `--gke`: Enable only Google GKE Provider
+  - `--aks`: Enable only Azure AKS Provider
+  - `--oke`: Enable only Oracle OKE Provider
+  - Multiple flags can be combined (e.g., `--eks --gke`)
+  - If no flags are specified, all providers are loaded by default
+- **Public/Private Cluster Detection**: Added accurate public/private cluster identification across all providers
+  - AWS EKS: Uses `EndpointPublicAccess` from VPC configuration
+  - Azure AKS: Uses `EnablePrivateCluster` from API server access profile
+  - Google GKE: Uses `EnablePrivateEndpoint` from private cluster configuration
+  - Oracle OKE: Uses public endpoint availability detection
+- **Enhanced Cluster Information**: Added Public/Private status display in cluster details pane
+- **Dynamic UI Tab Management**: Tabs now dynamically show only enabled/available cloud providers
+
+### Enhanced
+- **Oracle OKE Provider Improvements**:
+  - **Accurate Region Detection**: Now extracts actual region from cluster OCID instead of using config region
+  - **Real Kubernetes Versions**: Displays actual Kubernetes versions from OCI API (`v1.30.1`, `v1.33.1`, etc.)
+  - **Correct Creation Dates**: Shows actual cluster creation timestamps from metadata
+  - **Proper Endpoint Priority**: Prioritizes public endpoints over private for better accessibility
+  - **Config File Reading**: Automatically reads tenancy OCID and region from `~/.oci/config`
+  - **Improved Authentication**: Uses `ListRegions()` for more reliable credential validation
+
+### Fixed
+- **Oracle OKE Authentication Issues**:
+  - Fixed 401 NotAuthenticated errors by implementing proper credential validation
+  - Fixed 404 NotAuthorizedOrNotFound errors by removing invalid `GetUser` API calls
+  - Fixed 400 InvalidParameter errors by properly reading tenancy OCID from config
+  - Fixed region detection to use actual cluster regions instead of config defaults
+- **UI Provider Tab Management**: 
+  - UI now only shows tabs for enabled providers with available clusters
+  - Dynamic tab creation based on discovered clusters instead of hardcoded provider list
+- **Cross-Provider IsPublic Logic**: 
+  - Fixed AWS EKS to check actual public access configuration instead of endpoint existence
+  - Fixed Azure AKS to check private cluster settings instead of FQDN availability  
+  - Fixed Google GKE to check private endpoint configuration instead of endpoint existence
+- **Mock Mode Version Check**:
+  - Disabled the version check when in Mock Mode/Offline.
+
+### Technical Improvements
+- **Oracle OKE Provider**: Complete rewrite with proper OCI SDK integration
+- **Enhanced Error Handling**: Better error messages and troubleshooting information
+- **Improved Configuration Management**: Automatic config file parsing for OCI settings
+- **Better Region Handling**: Accurate region extraction from cloud provider resource identifiers
+- **Disabled Search Functionality Temporarily**: In favour of better functionality hopefully soon
 
 ## [0.1.0] - 2025-09-23 🎉
 

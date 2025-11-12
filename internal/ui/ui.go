@@ -37,7 +37,7 @@ type OrbitUI struct {
 
 func NewOrbitUI(debug bool, updateMsg string, version string) *OrbitUI {
 	return &OrbitUI{
-		tabs:                 []string{"AWS EKS", "Google GKE", "Azure AKS"},
+		tabs:                 []string{}, // Will be set dynamically based on available providers
 		showingSplash:        true,
 		showDetails:          false,
 		showingContextPrompt: false,
@@ -63,6 +63,32 @@ func (ui *OrbitUI) getClusterID(cluster providers.Cluster) string {
 	return fmt.Sprintf("%s-%s-%s", cluster.Provider, cluster.Name, cluster.ResourceID)
 }
 
+// createTabsFromClusters dynamically creates tabs based on available providers
+func (ui *OrbitUI) createTabsFromClusters(clusters []providers.Cluster) {
+	// Get unique providers from clusters
+	providerSet := make(map[string]bool)
+	for _, cluster := range clusters {
+		providerSet[cluster.Provider] = true
+	}
+
+	// Create tabs in a consistent order
+	var tabs []string
+	providerOrder := []string{"AWS EKS", "Google GKE", "Azure AKS", "Oracle OKE"}
+
+	for _, provider := range providerOrder {
+		if providerSet[provider] {
+			tabs = append(tabs, provider)
+		}
+	}
+
+	ui.tabs = tabs
+
+	// Reset tab index if it's out of bounds
+	if ui.tabIndex >= len(ui.tabs) {
+		ui.tabIndex = 0
+	}
+}
+
 // ClusterSelectionResult contains the result of cluster selection
 type ClusterSelectionResult struct {
 	SelectedClusters []providers.Cluster // Clusters that are currently selected
@@ -75,6 +101,14 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) (*ClusterSelecti
 	}
 
 	ui.clusters = clusters
+
+	// Dynamically create tabs based on available providers in clusters
+	ui.createTabsFromClusters(clusters)
+
+	// Ensure we have at least one tab
+	if len(ui.tabs) == 0 {
+		return nil, fmt.Errorf("no provider tabs available")
+	}
 
 	// Pre-select clusters that already exist in kubeconfig
 	ui.debugLog("🔍 DEBUG: Pre-selecting clusters that exist in kubeconfig:\n")
@@ -109,7 +143,9 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) (*ClusterSelecti
 		cluster.Selected = selected
 		cluster.IsUnlocked = unlocked
 
-		items[i] = clusterItem{cluster: cluster, selected: selected, isUnlocked: unlocked}
+		// Create cluster item
+		item := clusterItem{cluster: cluster, selected: selected, isUnlocked: unlocked}
+		items[i] = item
 	}
 
 	// Create a custom delegate for wider descriptions and multi-line support
@@ -126,8 +162,8 @@ func (ui *OrbitUI) SelectClusters(clusters []providers.Cluster) (*ClusterSelecti
 	l.Title = fmt.Sprintf("Select %s Clusters", ui.tabs[ui.tabIndex])
 	l.SetShowHelp(true)
 	l.SetShowStatusBar(true)
-	l.SetFilteringEnabled(true)
 	l.SetShowTitle(true)
+	l.SetFilteringEnabled(false) // Disable search/filtering completely
 	// Set default size, will be updated by updateListSize when window dimensions are known
 	// Use a stable default size that matches the delegate width
 	l.SetSize(120, 20)
@@ -305,7 +341,10 @@ func (ui *OrbitUI) updateListWithPersistentSelections() {
 		clusterID := ui.getClusterID(cluster)
 		selected := ui.selectedClusterIDs[clusterID]
 		unlocked := ui.unlockedClusters[clusterID]
-		items[i] = clusterItem{cluster: cluster, selected: selected, isUnlocked: unlocked}
+
+		// Create cluster item
+		item := clusterItem{cluster: cluster, selected: selected, isUnlocked: unlocked}
+		items[i] = item
 	}
 	ui.list.SetItems(items)
 	ui.list.Title = fmt.Sprintf("Select %s Clusters", ui.tabs[ui.tabIndex])
@@ -415,6 +454,9 @@ func (ui OrbitUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch keypress := msg.String(); keypress {
 		case "ctrl+c", "q":
 			return ui, tea.Quit
+		case "/":
+			// Disable search functionality completely
+			return ui, nil
 		case "o":
 			// Toggle details pane
 			ui.showDetails = !ui.showDetails
@@ -667,7 +709,7 @@ func (ui OrbitUI) View() string {
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("170")).Padding(0, 1)
 
 	title := titleStyle.Render("🪐 Orbit - Multi-Cloud Provider Kubernetes Cluster Manager v" + ui.version + " - " + ui.updateMsg)
-	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • U: Unlock/Lock Cluster • C: Set Current Context • Ctrl+C: Quit • /: Filter")
+	help := helpStyle.Render("↑/↓: Navigate • Space/Enter: Select • ←/→: Switch Tabs • O: Toggle Details • U: Unlock/Lock Cluster • C: Set Current Context • Ctrl+C: Quit")
 	legend := helpStyle.Render("✓: Selected • 🎯: Current context • 🔒: Locked (cannot be deselected) • 🔓: Unlocked (can be deselected) • ⚪: Not in kubeconfig • (Press 'U' to unlock locked clusters)")
 
 	// Create tabs
@@ -858,21 +900,39 @@ ____^/\___^--____/\____O______________/\/\---/\___________---__________________^
 }
 
 func (ui *OrbitUI) renderTabs() string {
-	tabStyle := lipgloss.NewStyle().
+	baseTabStyle := lipgloss.NewStyle().
 		Padding(0, 1).
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("240"))
-
-	activeTabStyle := tabStyle.Copy().
-		BorderForeground(lipgloss.Color("170")).
-		Foreground(lipgloss.Color("170"))
+		Border(lipgloss.RoundedBorder())
 
 	var tabs []string
 	for i, tab := range ui.tabs {
+		// Get CSP brand color for each tab
+		var brandColor lipgloss.Color
+		switch tab {
+		case "AWS EKS":
+			brandColor = lipgloss.Color("#FF9900") // AWS Orange
+		case "Google GKE":
+			brandColor = lipgloss.Color("#00d75f") // Google Blue
+		case "Azure AKS":
+			brandColor = lipgloss.Color("#0078D4") // Azure Blue
+		case "Oracle OKE":
+			brandColor = lipgloss.Color("#FF0000") // Oracle Red
+		default:
+			brandColor = lipgloss.Color("240") // Gray fallback
+		}
+
 		if i == ui.tabIndex {
+			// Active tab with CSP brand color
+			activeTabStyle := baseTabStyle.Copy().
+				BorderForeground(brandColor).
+				Foreground(brandColor)
 			tabs = append(tabs, activeTabStyle.Render(tab))
 		} else {
-			tabs = append(tabs, tabStyle.Render(tab))
+			// Inactive tab with CSP brand color border
+			inactiveTabStyle := baseTabStyle.Copy().
+				BorderForeground(brandColor).
+				Foreground(lipgloss.Color("240"))
+			tabs = append(tabs, inactiveTabStyle.Render(tab))
 		}
 	}
 
@@ -892,9 +952,11 @@ func (ui *OrbitUI) renderDetailsPane() string {
 	case "AWS EKS":
 		color = lipgloss.Color("214") // Yellow/Orange
 	case "Google GKE":
-		color = lipgloss.Color("46") // Green
+		color = lipgloss.Color("#00d75f") // Green
 	case "Azure AKS":
 		color = lipgloss.Color("39") // Blue
+	case "Oracle OKE":
+		color = lipgloss.Color("#FF0000") // Red (124)
 	default:
 		color = lipgloss.Color("240") // Gray
 	}
@@ -974,6 +1036,11 @@ func (ui *OrbitUI) renderDetailsPane() string {
 		if cluster.Project != "" {
 			subscriptionInfo = append(subscriptionInfo, lipgloss.NewStyle().Bold(true).Render("Project:")+" "+lipgloss.NewStyle().Foreground(color).Render(cluster.Project))
 		}
+	case "Oracle OKE":
+		// For OKE, show the compartment ID
+		if cluster.Project != "" {
+			subscriptionInfo = append(subscriptionInfo, lipgloss.NewStyle().Bold(true).Render("Compartment:")+" "+lipgloss.NewStyle().Foreground(color).Render(cluster.Project))
+		}
 	case "Azure AKS":
 		// For Azure, show the subscription ID from the resource ID
 		if strings.HasPrefix(cluster.ResourceID, "/subscriptions/") {
@@ -993,6 +1060,14 @@ func (ui *OrbitUI) renderDetailsPane() string {
 	resourceHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("🔗 RESOURCE ID")
 	resourceID := lipgloss.NewStyle().Foreground(color).Render(wrapText(cluster.ResourceID, 120))
 
+	// Public/Private section
+	publicPrivateHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("📡 PUBLIC/PRIVATE")
+	publicPrivateStatus := "Private"
+	if cluster.IsPublic {
+		publicPrivateStatus = "Public"
+	}
+	publicPrivate := lipgloss.NewStyle().Foreground(color).Render(publicPrivateStatus)
+
 	// Endpoint section
 	endpointHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("🌐 ENDPOINT")
 	endpoint := lipgloss.NewStyle().Foreground(color).Render(wrapText(cluster.Endpoint, 120))
@@ -1002,11 +1077,11 @@ func (ui *OrbitUI) renderDetailsPane() string {
 	context := lipgloss.NewStyle().Foreground(color).Render(wrapText(cluster.ContextName, 120))
 
 	// Kubeconfig section
-	kubeconfigHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("🔗 KUBECONFIG STATUS")
+	kubeconfigHeader := lipgloss.NewStyle().Bold(true).Foreground(color).Render("🛰️ KUBECONFIG STATUS")
 	var kubeconfigStatus string
 	if cluster.ExistsInKubeconfig {
 		if cluster.IsCurrentContext {
-			kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render("🔵 CURRENT CONTEXT") // Green
+			kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("#00d75f")).Render("🔵 CURRENT CONTEXT") // Green
 		} else {
 			kubeconfigStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render("✓ EXISTS AS: " + cluster.ExistingContext) // Yellow/Orange
 		}
@@ -1039,6 +1114,9 @@ func (ui *OrbitUI) renderDetailsPane() string {
 		"",
 		kubeconfigHeader,
 		kubeconfigStatus,
+		"",
+		publicPrivateHeader,
+		publicPrivate,
 	)
 
 	return lipgloss.JoinVertical(lipgloss.Left, sections...)
@@ -1093,86 +1171,70 @@ func (i clusterItem) Title() string {
 		existingIndicator = " 🔒" // Lock for pre-selected clusters
 	}
 
-	// Color the cluster name based on provider
-	var clusterName string
-	switch i.cluster.Provider {
-	case "AWS EKS":
-		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(i.cluster.Name) // Yellow/Orange
-	case "Google GKE":
-		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.Name) // Green
-	case "Azure AKS":
-		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(i.cluster.Name) // Blue
-	default:
-		clusterName = i.cluster.Name
-	}
-
-	return fmt.Sprintf("%s %s %s%s (%s)", selected, status, clusterName, existingIndicator, i.cluster.Provider)
+	// Use plain cluster name without color styling
+	return fmt.Sprintf("%s %s %s%s (%s)", selected, status, i.cluster.Name, existingIndicator, i.cluster.Provider)
 }
 
 func (i clusterItem) Description() string {
-	// Color the region based on provider
-	var regionColor string
-	switch i.cluster.Provider {
-	case "AWS EKS":
-		regionColor = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(i.cluster.Region) // Yellow/Orange
-	case "Google GKE":
-		regionColor = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.Region) // Green
-	case "Azure AKS":
-		regionColor = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(i.cluster.Region) // Blue
-	default:
-		regionColor = i.cluster.Region
-	}
-
-	// Display a very compact version of the resource identifier
+	// Display a very compact version of the resource identifier without ANSI colors
 	var resourceID string
 	switch i.cluster.Provider {
 	case "AWS EKS":
-		// For AWS EKS, show: arn:aws:eks:region:account:cluster/name
-		// Compact to: region/cluster-name
+		// For AWS EKS, compact to: region/cluster-name
 		if strings.HasPrefix(i.cluster.ResourceID, "arn:aws:eks:") {
 			parts := strings.Split(strings.TrimPrefix(i.cluster.ResourceID, "arn:aws:eks:"), ":")
 			if len(parts) >= 3 {
 				region := parts[0]
 				clusterName := strings.TrimPrefix(parts[2], "cluster/")
-				compactID := fmt.Sprintf("%s/%s", region, clusterName)
-				resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(compactID) // Yellow/Orange
+				resourceID = fmt.Sprintf("%s/%s", region, clusterName)
 			} else {
-				resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(i.cluster.ResourceID) // Yellow/Orange
+				resourceID = i.cluster.ResourceID
 			}
 		} else {
-			resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(i.cluster.ResourceID) // Yellow/Orange
+			resourceID = i.cluster.ResourceID
+		}
+	case "Oracle OKE":
+		// For OKE, compact to: realm/region/unique-id
+		if strings.Contains(i.cluster.ResourceID, "ocid1") {
+			parts := strings.Split(i.cluster.ResourceID, ".")
+			if len(parts) >= 5 {
+				region := parts[3]
+				realm := parts[2]
+				uuid := parts[4]
+				resourceID = fmt.Sprintf("%s/%s/%s", realm, region, uuid)
+			} else {
+				resourceID = i.cluster.ResourceID
+			}
+		} else {
+			resourceID = i.cluster.ResourceID
 		}
 	case "Google GKE":
-		// For GKE, show: projects/project-id/locations/region/clusters/name
-		// Compact to: region/name
+		// For GKE, compact to: region/name
 		if strings.Contains(i.cluster.ResourceID, "/projects/") {
 			parts := strings.Split(i.cluster.ResourceID, "/")
 			if len(parts) >= 6 {
 				region := parts[4]
 				name := parts[6]
-				compactID := fmt.Sprintf("%s/%s", region, name)
-				resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(compactID) // Green
+				resourceID = fmt.Sprintf("%s/%s", region, name)
 			} else {
-				resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.ResourceID) // Green
+				resourceID = i.cluster.ResourceID
 			}
 		} else {
-			resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.ResourceID) // Green
+			resourceID = i.cluster.ResourceID
 		}
 	case "Azure AKS":
-		// For Azure AKS, show: /subscriptions/sub-id/resourceGroups/rg/providers/Microsoft.ContainerService/managedClusters/name
-		// Compact to: rg/name
+		// For Azure AKS, compact to: rg/name
 		if strings.Contains(i.cluster.ResourceID, "/subscriptions/") {
 			parts := strings.Split(i.cluster.ResourceID, "/")
 			if len(parts) >= 9 {
 				rg := parts[4]
 				name := parts[8]
-				compactID := fmt.Sprintf("%s/%s", rg, name)
-				resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(compactID) // Blue
+				resourceID = fmt.Sprintf("%s/%s", rg, name)
 			} else {
-				resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(i.cluster.ResourceID) // Blue
+				resourceID = i.cluster.ResourceID
 			}
 		} else {
-			resourceID = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(i.cluster.ResourceID) // Blue
+			resourceID = i.cluster.ResourceID
 		}
 	default:
 		resourceID = i.cluster.ResourceID
@@ -1194,7 +1256,7 @@ func (i clusterItem) Description() string {
 		kubeconfigInfo = " | ⚪ New"
 	}
 
-	// Add subscription/project information to the description
+	// Add subscription/project information to the description without ANSI colors
 	var subscriptionInfo string
 	switch i.cluster.Provider {
 	case "AWS EKS":
@@ -1203,13 +1265,13 @@ func (i clusterItem) Description() string {
 			parts := strings.Split(strings.TrimPrefix(i.cluster.ResourceID, "arn:aws:eks:"), ":")
 			if len(parts) >= 2 {
 				accountID := parts[1]
-				subscriptionInfo = fmt.Sprintf(" | Account: %s", lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(accountID))
+				subscriptionInfo = fmt.Sprintf(" | Account: %s", accountID)
 			}
 		}
 	case "Google GKE":
 		// For GCP, show project ID
 		if i.cluster.Project != "" {
-			subscriptionInfo = fmt.Sprintf(" | Project: %s", lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.Project))
+			subscriptionInfo = fmt.Sprintf(" | Project: %s", i.cluster.Project)
 		}
 	case "Azure AKS":
 		// For Azure, show subscription ID
@@ -1217,14 +1279,14 @@ func (i clusterItem) Description() string {
 			parts := strings.Split(strings.TrimPrefix(i.cluster.ResourceID, "/subscriptions/"), "/")
 			if len(parts) >= 1 {
 				subscriptionID := parts[0]
-				subscriptionInfo = fmt.Sprintf(" | Sub: %s", lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(subscriptionID))
+				subscriptionInfo = fmt.Sprintf(" | Sub: %s", subscriptionID)
 			}
 		}
 	}
 
 	// Create a two-line description to prevent truncation
 	line1 := fmt.Sprintf("Region: %s | Version: %s | Status: %s | ID: %s",
-		regionColor, i.cluster.Version, i.cluster.Status, resourceID)
+		i.cluster.Region, i.cluster.Version, i.cluster.Status, resourceID)
 	line2 := fmt.Sprintf("%s%s", subscriptionInfo, kubeconfigInfo)
 
 	// Remove leading " | " from line2 if it exists
@@ -1239,24 +1301,13 @@ func (i clusterItem) Description() string {
 }
 
 func (i clusterItem) FilterValue() string {
+	// Return cluster name for filtering (though filtering is disabled)
 	return i.cluster.Name
 }
 
 func (i contextSelectionItem) Title() string {
-	// Color the cluster name based on provider
-	var clusterName string
-	switch i.cluster.Provider {
-	case "AWS EKS":
-		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(i.cluster.Name) // Yellow/Orange
-	case "Google GKE":
-		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(i.cluster.Name) // Green
-	case "Azure AKS":
-		clusterName = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Render(i.cluster.Name) // Blue
-	default:
-		clusterName = i.cluster.Name
-	}
-
-	return fmt.Sprintf("🎯 %s (%s)", clusterName, i.cluster.Provider)
+	// Use plain cluster name without color styling
+	return fmt.Sprintf("🎯 %s (%s)", i.cluster.Name, i.cluster.Provider)
 }
 
 func (i contextSelectionItem) Description() string {

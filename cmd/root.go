@@ -24,6 +24,12 @@ var (
 	gcpSwitchCluster   string
 	azureAddCluster    string
 	azureSwitchCluster string
+
+	// Enable flags - if any are specified, only those providers will be loaded
+	eksEnable bool
+	gkeEnable bool
+	aksEnable bool
+	okeEnable bool
 )
 
 var versionCmd = &cobra.Command{
@@ -56,10 +62,18 @@ Quick Operations (bypass interactive UI):
   orbit --gcp-add my-cluster     # Quick add Google GKE cluster to kubeconfig
   orbit --gcp-switch my-cluster  # Quick switch to Google GKE cluster context
   orbit --aks-add my-cluster     # Quick add Azure AKS cluster to kubeconfig
-  orbit --aks-switch my-cluster  # Quick switch to Azure AKS cluster context`,
+  orbit --aks-switch my-cluster  # Quick switch to Azure AKS cluster context
+  
+Enable Specific Providers (only load specified providers):
+  orbit --eks             # Only load Amazon EKS Provider
+  orbit --gke             # Only load Google GKE Provider
+  orbit --aks             # Only load Azure AKS Provider
+  orbit --oke             # Only load Oracle OKE Provider
+  orbit --eks --gke       # Only load EKS and GKE Providers
+  orbit                    # Load all providers (default)`,
 	RunE:          runOrbit,
-	SilenceUsage:  true, // Don't show usage on error
-	SilenceErrors: true, // Don't show errors (we handle them in main)
+	SilenceUsage:  true,
+	SilenceErrors: true,
 }
 
 func Execute() error {
@@ -76,7 +90,7 @@ func runOrbit(cmd *cobra.Command, args []string) error {
 		kubeconfigPath = filepath.Join(homeDir, ".kube", "config")
 	}
 
-	app := orbit.NewOrbitApp(mockMode, kubeconfigPath, debug, useResourceManager, awsRegion, version, awsAddCluster, awsSwitchCluster, gcpAddCluster, gcpSwitchCluster, azureAddCluster, azureSwitchCluster)
+	app := orbit.NewOrbitApp(mockMode, kubeconfigPath, debug, useResourceManager, awsRegion, version, awsAddCluster, awsSwitchCluster, gcpAddCluster, gcpSwitchCluster, azureAddCluster, azureSwitchCluster, eksEnable, gkeEnable, aksEnable, okeEnable)
 
 	// Handle quick operations first
 	if awsAddCluster != "" {
@@ -116,6 +130,11 @@ func init() {
 	rootCmd.Flags().StringVar(&gcpSwitchCluster, "gke-switch", "", "Quick switch to Google GKE cluster context (e.g., --gke-switch my-cluster)")
 	rootCmd.Flags().StringVar(&azureAddCluster, "aks-add", "", "Quick add Azure AKS cluster to kubeconfig (e.g., --aks-add my-cluster)")
 	rootCmd.Flags().StringVar(&azureSwitchCluster, "aks-switch", "", "Quick switch to Azure AKS cluster context (e.g., --aks-switch my-cluster)")
+
+	rootCmd.Flags().BoolVarP(&eksEnable, "eks", "", false, "Enable only the Amazon EKS Provider (if specified, only this provider will be loaded)")
+	rootCmd.Flags().BoolVarP(&gkeEnable, "gke", "", false, "Enable only the Google GKE Provider (if specified, only this provider will be loaded)")
+	rootCmd.Flags().BoolVarP(&aksEnable, "aks", "", false, "Enable only the Azure AKS Provider (if specified, only this provider will be loaded)")
+	rootCmd.Flags().BoolVarP(&okeEnable, "oke", "", false, "Enable only the Oracle OKE Provider (if specified, only this provider will be loaded)")
 
 	// Add version command
 	rootCmd.AddCommand(versionCmd)

@@ -471,6 +471,15 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 	// Note: Azure AKS CA certificates require an additional API call to get the cluster access profile
 	// This would require calling the GetAccessProfile API for each cluster, which is expensive (and i cba lol)
 	// In a future enhancement, we could implement certificate fetching for better matching but I think endpoit will work for now.
+
+	// Determine if cluster is public or private
+	isPublic := true // Default to public
+	if cluster.Properties != nil && cluster.Properties.APIServerAccessProfile != nil &&
+		cluster.Properties.APIServerAccessProfile.EnablePrivateCluster != nil {
+		// If EnablePrivateCluster is true, then it's a private cluster
+		isPublic = !*cluster.Properties.APIServerAccessProfile.EnablePrivateCluster
+	}
+
 	return Cluster{
 		Name:        name,
 		Provider:    "Azure AKS",
@@ -478,6 +487,7 @@ func (p *AzureProvider) convertToCluster(cluster *armcontainerservice.ManagedClu
 		Status:      status,
 		Version:     version,
 		CreatedAt:   createdAt,
+		IsPublic:    isPublic,
 		ResourceID:  resourceID, // Store complete resource ID for later parsing
 		Endpoint:    endpoint,
 		Certificate: certificate,
