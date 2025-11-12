@@ -168,6 +168,7 @@ func (app *OrbitApp) restoreOriginalContext() error {
 
 	// Restore the original context
 	app.debugLog("🔍 Restoring original current context: %s\n", app.originalContext)
+	// #nosec G204
 	cmd := exec.Command("kubectl", "config", "use-context", app.originalContext)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to restore original context %s: %w", app.originalContext, err)

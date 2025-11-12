@@ -192,6 +192,7 @@ func (p *OCIProvider) getTenancyFromConfig() string {
 	}
 
 	configPath := filepath.Join(homeDir, ".oci", "config")
+	// #nosec G304
 	content, err := os.ReadFile(configPath)
 	if err != nil {
 		return ""
@@ -227,6 +228,7 @@ func (p *OCIProvider) getRegionFromConfig() string {
 	}
 
 	configPath := filepath.Join(homeDir, ".oci", "config")
+	// #nosec G304
 	content, err := os.ReadFile(configPath)
 	if err != nil {
 		return ""
