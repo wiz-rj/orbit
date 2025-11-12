@@ -1,6 +1,6 @@
 module github.com/rmjx1/orbit
 
-go 1.23.0
+go 1.24
 
 toolchain go1.24.9
 
