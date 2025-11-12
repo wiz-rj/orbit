@@ -2,6 +2,7 @@
 
 All changes to Orbit will be documented here!
 
+# GA
 
 ## [1.0.1] - 2025-11-12
 
@@ -54,6 +55,8 @@ All changes to Orbit will be documented here!
 - **Improved Configuration Management**: Automatic config file parsing for OCI settings
 - **Better Region Handling**: Accurate region extraction from cloud provider resource identifiers
 - **Disabled Search Functionality Temporarily**: In favour of better functionality hopefully soon
+
+## BETAS
 
 ## [0.1.0] - 2025-09-23 🎉
 
