@@ -26,12 +26,22 @@ type OrbitApp struct {
 	debug              bool                // Enable debug logging
 	useResourceManager bool                // Enable Cloud Resource Manager API for GCP
 	awsRegion          string              // Override default region for AWS EKS clusters
+	eksEnable          bool
+	gkeEnable          bool
+	aksEnable          bool
+	okeEnable          bool
+	originalContext    string // Store original current context to restore if needed
 }
 
-func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceManager bool, awsRegion string, version string, awsAddCluster string, awsSwitchCluster string, gcpAddCluster string, gcpSwitchCluster string, azureAddCluster string, azureSwitchCluster string) *OrbitApp {
+func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceManager bool, awsRegion string, version string, awsAddCluster string, awsSwitchCluster string, gcpAddCluster string, gcpSwitchCluster string, azureAddCluster string, azureSwitchCluster string, eksEnable bool, gkeEnable bool, aksEnable bool, okeEnable bool) *OrbitApp {
 	// Check version first to get update message
 	tempApp := &OrbitApp{}
-	updateMsg := tempApp.checkVersion(version)
+
+	updateMsg := "🧪 Mock mode"
+
+	if !mockMode {
+		updateMsg = tempApp.checkVersion(version)
+	}
 
 	app := &OrbitApp{
 		ui:                 ui.NewOrbitUI(debug, updateMsg, version),
@@ -40,6 +50,10 @@ func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceMa
 		debug:              debug,
 		useResourceManager: useResourceManager,
 		awsRegion:          awsRegion,
+		eksEnable:          eksEnable,
+		gkeEnable:          gkeEnable,
+		aksEnable:          aksEnable,
+		okeEnable:          okeEnable,
 	}
 
 	if mockMode {
@@ -63,11 +77,34 @@ func NewOrbitApp(mockMode bool, kubeconfigPath string, debug bool, useResourceMa
 			providers.NewAzureProvider(),
 		}
 	} else {
-		// Use real cloud providers
-		app.providers = []providers.Provider{
-			providers.NewAWSProvider(app.awsRegion),
-			providers.NewGCPProvider(app.useResourceManager),
-			providers.NewAzureProvider(),
+		// Determine which providers to load based on enable flags
+		// If any enable flag is set, only load those providers
+		// If none are set, load all providers
+		hasAnyEnableFlag := app.eksEnable || app.gkeEnable || app.aksEnable || app.okeEnable
+		
+		if hasAnyEnableFlag {
+			// Only load explicitly enabled providers
+			app.providers = []providers.Provider{} // Initialize empty slice
+			if app.eksEnable {
+				app.providers = append(app.providers, providers.NewAWSProvider(app.awsRegion))
+			}
+			if app.gkeEnable {
+				app.providers = append(app.providers, providers.NewGCPProvider(app.useResourceManager))
+			}
+			if app.aksEnable {
+				app.providers = append(app.providers, providers.NewAzureProvider())
+			}
+			if app.okeEnable {
+				app.providers = append(app.providers, providers.NewOCIProvider())
+			}
+		} else {
+			// No flags specified, load all providers
+			app.providers = []providers.Provider{
+				providers.NewAWSProvider(app.awsRegion),
+				providers.NewGCPProvider(app.useResourceManager),
+				providers.NewAzureProvider(),
+				providers.NewOCIProvider(),
+			}
 		}
 	}
 
@@ -81,15 +118,75 @@ func (app *OrbitApp) debugLog(format string, args ...interface{}) {
 	}
 }
 
+// captureOriginalContext captures the current context before making any changes
+func (app *OrbitApp) captureOriginalContext() error {
+	// Get the current context from kubeconfig
+	existingClusters, err := providers.GetExistingClusters(app.kubeconfigPath)
+	if err != nil {
+		return fmt.Errorf("failed to get existing clusters: %w", err)
+	}
+
+	// Find the current context
+	for _, existing := range existingClusters {
+		if existing.IsCurrent {
+			app.originalContext = existing.ContextName
+			app.debugLog("🔍 Captured original current context: %s\n", app.originalContext)
+			return nil
+		}
+	}
+
+	app.debugLog("🔍 No current context found in kubeconfig\n")
+	return nil
+}
+
+// restoreOriginalContext restores the original current context if it was changed
+func (app *OrbitApp) restoreOriginalContext() error {
+	if app.originalContext == "" {
+		app.debugLog("🔍 No original context to restore\n")
+		return nil
+	}
+
+	// Check if the current context is still the original one
+	existingClusters, err := providers.GetExistingClusters(app.kubeconfigPath)
+	if err != nil {
+		return fmt.Errorf("failed to get existing clusters: %w", err)
+	}
+
+	var currentContextName string
+	for _, existing := range existingClusters {
+		if existing.IsCurrent {
+			currentContextName = existing.ContextName
+			break
+		}
+	}
+
+	// If the current context is still the original one, no need to restore
+	if currentContextName == app.originalContext {
+		app.debugLog("🔍 Current context is still the original: %s\n", app.originalContext)
+		return nil
+	}
+
+	// Restore the original context
+	app.debugLog("🔍 Restoring original current context: %s\n", app.originalContext)
+	// #nosec G204
+	cmd := exec.Command("kubectl", "config", "use-context", app.originalContext)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to restore original context %s: %w", app.originalContext, err)
+	}
+
+	app.debugLog("✅ Restored original current context: %s\n", app.originalContext)
+	return nil
+}
+
 func (app *OrbitApp) Run() error {
-	fmt.Println("🚀 Entering Orbit...")
+	fmt.Println("\n🚀 Entering Orbit...")
 
 	// Step 2 Detect locally configured credentials
 	fmt.Println("🔍 Detecting cloud credentials...")
 	availableProviders := app.detectAvailableProviders()
 
 	if len(availableProviders) == 0 {
-		return fmt.Errorf("no cloud credentials detected. Please configure AWS, GCP, or Azure credentials")
+		return fmt.Errorf("no cloud credentials detected. Please configure AWS, GCP, Azure, or Oracle credentials")
 	}
 	// Step 3 - Ensure Kubeconfig exists
 	fmt.Println("🔍 Checking local Kubeconfig file...")
@@ -177,6 +274,11 @@ func (app *OrbitApp) Run() error {
 	// Show summary of what will happen
 	app.showKubeconfigSummary(selectedClusters.AllClusters, selectedClusters.SelectedClusters)
 
+	// Capture the original current context before making any changes
+	if err := app.captureOriginalContext(); err != nil {
+		log.Printf("Warning: Failed to capture original context: %v", err)
+	}
+
 	// Handle single cluster case first to avoid duplicate processing
 	if len(selectedClusters.SelectedClusters) == 1 {
 		// Display Terraform-style plan and get user confirmation
@@ -201,6 +303,15 @@ func (app *OrbitApp) Run() error {
 					fmt.Printf("🎯 AWS EKS automatically set %s as current context\n", cluster.Name)
 					// Update the IsCurrentContext flag for all clusters after AWS auto-set
 					app.updateCurrentContextFlags()
+					// Only restore original context if user didn't explicitly choose to set this as current
+					if !strings.Contains(cluster.ContextName, "(current)") {
+						if err := app.restoreOriginalContext(); err != nil {
+							log.Printf("Warning: Failed to restore original context: %v", err)
+						}
+					} else {
+						// Clear the original context since user explicitly chose to set this as current
+						app.originalContext = ""
+					}
 				} else {
 					// For GKE/AKS, only set as current context if explicitly marked
 					if strings.Contains(cluster.ContextName, "(current)") {
@@ -210,6 +321,8 @@ func (app *OrbitApp) Run() error {
 						}
 						// Update the IsCurrentContext flag for all clusters after setting current context
 						app.updateCurrentContextFlags()
+						// Clear the original context since user explicitly chose to set this as current
+						app.originalContext = ""
 					} else {
 						fmt.Printf("ℹ️  %s has been added to kubeconfig. Use 'C' keybinding or CLI flag to set it as current context.\n", cluster.Name)
 					}
@@ -227,6 +340,8 @@ func (app *OrbitApp) Run() error {
 				}
 				// Update the IsCurrentContext flag for all clusters after setting current context
 				app.updateCurrentContextFlags()
+				// Clear the original context since user explicitly chose to set this as current
+				app.originalContext = ""
 			} else {
 				if cluster.Provider != "AWS EKS" {
 					fmt.Printf("ℹ️  Use 'C' keybinding or CLI flag to set %s as current context.\n", cluster.Name)
@@ -268,6 +383,12 @@ func (app *OrbitApp) Run() error {
 				log.Printf("Warning: Failed to add cluster %s: %v", cluster.Name, err)
 			} else {
 				fmt.Printf("✅ Added cluster: %s (%s)\n", cluster.Name, cluster.Provider)
+				// For AWS EKS clusters, restore original context since they auto-set as current
+				if cluster.Provider == "AWS EKS" {
+					if err := app.restoreOriginalContext(); err != nil {
+						log.Printf("Warning: Failed to restore original context: %v", err)
+					}
+				}
 			}
 		} else {
 			// Cluster already exists, no need to add/update
@@ -302,8 +423,27 @@ func (app *OrbitApp) Run() error {
 
 		// Update the IsCurrentContext flag for all clusters after setting current context
 		app.updateCurrentContextFlags()
+
+		// Clear the original context since user explicitly chose to set a new current context
+		app.originalContext = ""
 	} else {
-		// No current context was explicitly set, inform the user
+		// No current context was explicitly set, but we may need to restore original context
+		// if any AWS EKS clusters were added (they auto-set as current)
+		hasAWSClusters := false
+		for _, cluster := range selectedClusters.SelectedClusters {
+			if cluster.Provider == "AWS EKS" && !cluster.ExistsInKubeconfig {
+				hasAWSClusters = true
+				break
+			}
+		}
+
+		if hasAWSClusters {
+			// Restore original context since AWS clusters auto-set as current
+			if err := app.restoreOriginalContext(); err != nil {
+				log.Printf("Warning: Failed to restore original context: %v", err)
+			}
+		}
+
 		fmt.Println("\nℹ️  No current context was explicitly set. Your kubectl context remains unchanged.")
 	}
 
@@ -529,6 +669,31 @@ func (app *OrbitApp) addClusterToKubeconfig(cluster providers.Cluster) error {
 		}
 	}
 
+	// For Oracle OKE clusters, use OCI CLI to get kubeconfig
+	if cluster.Provider == "Oracle OKE" {
+		for _, provider := range app.providers {
+			if provider.Name() == "Oracle OKE" {
+				if ociProvider, ok := provider.(*providers.OCIProvider); ok {
+					err := ociProvider.GenerateKubeconfig(cluster.ResourceID, cluster.Region, app.kubeconfigPath)
+					if err != nil {
+						return fmt.Errorf("failed to generate kubeconfig for %s: %w", cluster.ResourceID, err)
+					}
+
+					// Only track the context if it wasn't already in kubeconfig
+					if !cluster.ExistsInKubeconfig {
+						// Track the context that was added
+						app.addedContexts[cluster.Name] = true
+						if cluster.ContextName != "" {
+							app.addedContexts[cluster.ContextName] = true
+						}
+					}
+
+					return nil
+				}
+			}
+		}
+	}
+
 	// For other providers, use their respective CLI commands
 	return fmt.Errorf("unsupported provider: %s", cluster.Provider)
 }
@@ -565,6 +730,12 @@ func (app *OrbitApp) switchContext(cluster providers.Cluster) error {
 		}
 	} else if cluster.Provider == "Azure AKS" {
 		// For AKS, use the existing context name or cluster name
+		contextName = cluster.ExistingContext
+		if contextName == "" {
+			contextName = cluster.Name
+		}
+	} else if cluster.Provider == "Oracle OKE" {
+		// For OKE, use the existing context name or cluster name
 		contextName = cluster.ExistingContext
 		if contextName == "" {
 			contextName = cluster.Name
@@ -1053,19 +1224,25 @@ func (app *OrbitApp) showKubeconfigSummary(allClusters, selectedClusters []provi
 		fmt.Printf("         AWS EKS:\n")
 		for _, cluster := range allClusters {
 			if cluster.Preselected && cluster.Provider == "AWS EKS" {
-				fmt.Printf("           %s\n", cluster.Name)
+				fmt.Printf("         - %s\n", cluster.Name)
 			}
 		}
 		fmt.Printf("         Google GKE:\n")
 		for _, cluster := range allClusters {
 			if cluster.Preselected && cluster.Provider == "Google GKE" {
-				fmt.Printf("           %s\n", cluster.Name)
+				fmt.Printf("          - %s\n", cluster.Name)
 			}
 		}
 		fmt.Printf("         Azure AKS:\n")
 		for _, cluster := range allClusters {
 			if cluster.Preselected && cluster.Provider == "Azure AKS" {
-				fmt.Printf("           %s\n", cluster.Name)
+				fmt.Printf("          - %s\n", cluster.Name)
+			}
+		}
+		fmt.Printf("         Oracle OKE:\n")
+		for _, cluster := range allClusters {
+			if cluster.Preselected && cluster.Provider == "Oracle OKE" {
+				fmt.Printf("          - %s\n", cluster.Name)
 			}
 		}
 	}

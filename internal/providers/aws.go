@@ -247,6 +247,12 @@ func (p *AWSProvider) convertToCluster(cluster *types.Cluster) Cluster {
 		}
 	}
 
+	// Determine if cluster has public access
+	isPublic := false
+	if cluster.ResourcesVpcConfig != nil {
+		isPublic = cluster.ResourcesVpcConfig.EndpointPublicAccess
+	}
+
 	return Cluster{
 		Name:        aws.ToString(cluster.Name),
 		Provider:    "AWS EKS",
@@ -255,6 +261,7 @@ func (p *AWSProvider) convertToCluster(cluster *types.Cluster) Cluster {
 		Version:     aws.ToString(cluster.Version),
 		CreatedAt:   createdAt,
 		ResourceID:  aws.ToString(cluster.Arn),
+		IsPublic:    isPublic,
 		Endpoint:    aws.ToString(cluster.Endpoint),
 		Certificate: aws.ToString(cluster.CertificateAuthority.Data),
 		ContextName: fmt.Sprintf("%s-%s", "aws", aws.ToString(cluster.Name)),

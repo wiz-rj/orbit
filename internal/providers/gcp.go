@@ -414,6 +414,13 @@ func (p *GCPProvider) convertToCluster(cluster *container.Cluster, projectID str
 		certificate = cluster.MasterAuth.ClusterCaCertificate
 	}
 
+	// Determine if cluster is public or private
+	isPublic := true // Default to public
+	if cluster.PrivateClusterConfig != nil {
+		// If EnablePrivateEndpoint is true, the cluster endpoint is private only
+		isPublic = !cluster.PrivateClusterConfig.EnablePrivateEndpoint
+	}
+
 	return Cluster{
 		Name:        cluster.Name,
 		Provider:    "Google GKE",
@@ -421,6 +428,7 @@ func (p *GCPProvider) convertToCluster(cluster *container.Cluster, projectID str
 		Status:      status,
 		Version:     version,
 		CreatedAt:   createdAt,
+		IsPublic:    isPublic,
 		ResourceID:  fmt.Sprintf("projects/%s/locations/%s/clusters/%s", projectID, location, cluster.Name),
 		Endpoint:    endpoint,
 		Certificate: certificate,

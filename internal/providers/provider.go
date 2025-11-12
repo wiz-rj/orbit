@@ -24,6 +24,7 @@ type Cluster struct {
 	CreatedAt   time.Time `json:"created_at"`
 	ResourceID  string    `json:"resource_id"`
 	Endpoint    string    `json:"endpoint"`
+	IsPublic    bool      `json:"is_public"`
 	Certificate string    `json:"certificate"`
 	ContextName string    `json:"context_name"`
 	Project     string    `json:"project"`
